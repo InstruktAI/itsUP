@@ -10,5 +10,5 @@ model: gemini-4-neon
 - host identity = location gate, not operational authorization; passing it proves target host only -> command appropriateness still depends on task, observed failure, and runtime-operation contract.
 - MAY connect to the container host remotely for read-only diagnosis and evidence-based recovery; runtime commands still execute on the host against its configured stack.
 - MUST keep desired-state authoring on the GitOps path unless an observed reconciliation failure triggers operational recovery; remote reachability alone is not failure evidence; MUST use the narrowest runtime action addressing the verified cause.
-- on container host: MAY use full command set for normal automation, troubleshooting, and recovery, still bound by evidence and blast-radius discipline of the runtime-operation contract.
+- MAY use the full command set on the container host for normal automation, troubleshooting, and recovery, still bound by evidence and blast-radius discipline of the runtime-operation contract.
 - scope = all agents and operators driving `itsup` CLI on any machine, `itsup` runtime-mutating commands, and `make install-runtime`.
