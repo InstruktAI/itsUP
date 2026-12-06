@@ -80,6 +80,57 @@ resolve_github_release_tag() {
     printf '%s\n' "${tag}"
 }
 
+# Download and install sops-diff from the latest GitHub release for the given OS ("darwin" or "linux").
+install_sops_diff() {
+    local os_name="$1"
+    local tag
+    tag="$(resolve_github_release_tag "saltydogtechnology/sops-diff")" || return 1
+
+    local url="https://github.com/saltydogtechnology/sops-diff/releases/download/${tag}/sops-diff-${tag}-${os_name}-${ARCH_SOPS_DIFF}.tar.gz"
+    local tmp_dir
+    tmp_dir="$(mktemp -d)" || return 1
+
+    echo "  Downloading from: ${url}"
+    if ! curl -fsSL --proto '=https' --tlsv1.2 --retry 3 --retry-delay 2 -o "${tmp_dir}/sops-diff.tar.gz" "${url}"; then
+        rm -rf "${tmp_dir}"
+        echo -e "${RED}✗${NC} Failed to download sops-diff" >&2
+        echo "  URL: ${url}" >&2
+        return 1
+    fi
+
+    if ! tar -xzf "${tmp_dir}/sops-diff.tar.gz" -C "${tmp_dir}"; then
+        rm -rf "${tmp_dir}"
+        echo -e "${RED}✗${NC} Failed to extract sops-diff archive" >&2
+        return 1
+    fi
+
+    local bin_name="sops-diff-${os_name}-${ARCH_SOPS_DIFF}"
+    local bin_path="${tmp_dir}/${bin_name}"
+    if [ ! -f "${bin_path}" ] || [ -L "${bin_path}" ]; then
+        rm -rf "${tmp_dir}"
+        echo -e "${RED}✗${NC} Expected binary not found in archive: ${bin_name}" >&2
+        return 1
+    fi
+
+    local install_cmd=(install)
+    if ! is_container; then
+        install_cmd=(sudo install)
+    fi
+
+    if [ ! -d /usr/local/bin ] && ! "${install_cmd[@]}" -d /usr/local/bin; then
+        rm -rf "${tmp_dir}"
+        return 1
+    fi
+
+    if ! "${install_cmd[@]}" -m 0755 "${bin_path}" /usr/local/bin/sops-diff; then
+        rm -rf "${tmp_dir}"
+        return 1
+    fi
+
+    rm -rf "${tmp_dir}"
+    echo -e "${GREEN}✓${NC} sops-diff installed"
+}
+
 # Install dependencies based on platform
 if [ "$PLATFORM" = "Mac" ]; then
     echo -e "${BLUE}📦 Installing macOS dependencies...${NC}"
@@ -122,10 +173,7 @@ if [ "$PLATFORM" = "Mac" ]; then
     # sops-diff (for meaningful diffs)
     if ! command_exists sops-diff; then
         echo -e "${YELLOW}  ⬇️  Installing sops-diff...${NC}"
-        SOPS_DIFF_VERSION=$(curl -s https://api.github.com/repos/saltydogtechnology/sops-diff/releases/latest | grep tag_name | cut -d '"' -f 4)
-        curl -L "https://github.com/saltydogtechnology/sops-diff/releases/download/${SOPS_DIFF_VERSION}/sops-diff-${SOPS_DIFF_VERSION}-darwin-${ARCH_SOPS_DIFF}.tar.gz" | tar xz
-        sudo mv "sops-diff-darwin-${ARCH_SOPS_DIFF}" /usr/local/bin/sops-diff
-        echo -e "${GREEN}✓${NC} sops-diff installed"
+        install_sops_diff "darwin"
     else
         echo -e "${GREEN}✓${NC} sops-diff already installed"
     fi
@@ -206,13 +254,7 @@ elif [ "$PLATFORM" = "Linux" ]; then
     # sops-diff (for meaningful diffs)
     if ! command_exists sops-diff; then
         echo -e "${YELLOW}  ⬇️  Installing sops-diff...${NC}"
-
-        if is_container; then SUDO=""; else SUDO="sudo"; fi
-
-        SOPS_DIFF_VERSION=$(curl -s https://api.github.com/repos/saltydogtechnology/sops-diff/releases/latest | grep tag_name | cut -d '"' -f 4)
-        curl -L "https://github.com/saltydogtechnology/sops-diff/releases/download/${SOPS_DIFF_VERSION}/sops-diff-${SOPS_DIFF_VERSION}-linux-${ARCH_SOPS_DIFF}.tar.gz" | tar xz
-        $SUDO mv "sops-diff-linux-${ARCH_SOPS_DIFF}" /usr/local/bin/sops-diff
-        echo -e "${GREEN}✓${NC} sops-diff installed"
+        install_sops_diff "linux"
     else
         echo -e "${GREEN}✓${NC} sops-diff already installed"
     fi
