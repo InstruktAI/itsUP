@@ -122,7 +122,7 @@ if [ "$PLATFORM" = "Mac" ]; then
     # sops-diff (for meaningful diffs)
     if ! command_exists sops-diff; then
         echo -e "${YELLOW}  ⬇️  Installing sops-diff...${NC}"
-        SOPS_DIFF_VERSION=$(curl -s https://api.github.com/repos/saltydogtechnology/sops-diff/releases/latest | grep tag_name | cut -d '"' -f 4)
+        SOPS_DIFF_VERSION="$(resolve_github_release_tag "saltydogtechnology/sops-diff")"
         curl -L "https://github.com/saltydogtechnology/sops-diff/releases/download/${SOPS_DIFF_VERSION}/sops-diff-${SOPS_DIFF_VERSION}-darwin-${ARCH_SOPS_DIFF}.tar.gz" | tar xz
         sudo mv "sops-diff-darwin-${ARCH_SOPS_DIFF}" /usr/local/bin/sops-diff
         echo -e "${GREEN}✓${NC} sops-diff installed"
@@ -209,7 +209,7 @@ elif [ "$PLATFORM" = "Linux" ]; then
 
         if is_container; then SUDO=""; else SUDO="sudo"; fi
 
-        SOPS_DIFF_VERSION=$(curl -s https://api.github.com/repos/saltydogtechnology/sops-diff/releases/latest | grep tag_name | cut -d '"' -f 4)
+        SOPS_DIFF_VERSION="$(resolve_github_release_tag "saltydogtechnology/sops-diff")"
         curl -L "https://github.com/saltydogtechnology/sops-diff/releases/download/${SOPS_DIFF_VERSION}/sops-diff-${SOPS_DIFF_VERSION}-linux-${ARCH_SOPS_DIFF}.tar.gz" | tar xz
         $SUDO mv "sops-diff-linux-${ARCH_SOPS_DIFF}" /usr/local/bin/sops-diff
         echo -e "${GREEN}✓${NC} sops-diff installed"
