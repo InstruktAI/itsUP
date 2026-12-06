@@ -1,8 +1,10 @@
 name: Reconcile
 
 # Shared reusable deploy workflow: holds the VPN + SSH plumbing in one place so
-# no caller repo copies it. Callers pass credentials with `secrets: inherit`;
-# behaviour is selected by whether the caller set the APP_NAME secret:
+# no caller repo copies it. Callers in the same repository, organization, or
+# enterprise may pass credentials with `secrets: inherit`; callers outside that
+# boundary must pass the declared secrets explicitly.
+# Behaviour is selected by whether the caller sets the APP_NAME secret:
 #   - APP_NAME set   -> GET /update-upstream/<APP_NAME>: pull that app's fresh
 #     image and roll it out. App repos call this after their build-and-push.
 #   - APP_NAME unset -> POST /reconcile: pull the projects + secrets config repos
@@ -10,6 +12,34 @@ name: Reconcile
 
 on:
   workflow_call:
+    secrets:
+      OVPN_HOST:
+        required: true
+      OVPN_CA:
+        required: true
+      OVPN_CERT:
+        required: true
+      OVPN_USER_KEY:
+        required: true
+      OVPN_TLS_AUTH_KEY:
+        required: true
+      OVPN_USER_PASS:
+        description: Optional passphrase for an encrypted OpenVPN client key
+        required: false
+      SSH_HOST:
+        required: true
+      SSH_USERNAME:
+        required: true
+      SSH_PRIVATE_KEY:
+        required: true
+      SSH_PASSPHRASE:
+        description: Optional passphrase for an encrypted SSH private key
+        required: false
+      API_KEY:
+        required: true
+      APP_NAME:
+        description: Optional app name for targeted /update-upstream rollout; omit for full /reconcile
+        required: false
 
 jobs:
   deploy:
