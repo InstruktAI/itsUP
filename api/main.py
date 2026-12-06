@@ -47,7 +47,7 @@ UNIT_DRIFT_DETECTED_LOG = (
     "Unit-template drift detected (%s); run `make install-runtime` to install the delivered templates"
 )
 UNIT_DRIFT_CHECK_RAISED_LOG = "Unit-drift check raised: %s"
-ITSUP_PUBLIC_REPO_URL = "https://github.com/Morriz/itsUP.git"
+ITSUP_PUBLIC_REPO_URL = "https://github.com/InstruktAI/itsUP.git"
 GIT_FETCH_TIMEOUT_SECONDS = 60
 GIT_RESET_TIMEOUT_SECONDS = 30
 ALLOWED_FILE_CONTENT_TYPES = {".lsrules": "application/json"}

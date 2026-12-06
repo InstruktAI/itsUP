@@ -5,8 +5,8 @@
 [![Linting: pylint](https://img.shields.io/badge/linting-pylint-yellowgreen)](https://github.com/pylint-dev/pylint)
 [![Type checking: mypy](https://img.shields.io/badge/type%20checking-mypy-blue)](http://mypy-lang.org/)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL%203.0-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
-[![Tests: 87 passing](https://img.shields.io/badge/tests-87%20passing-brightgreen)](https://github.com/Morriz/itsUP)
-[![Code quality: 9.96/10](https://img.shields.io/badge/code%20quality-9.96%2F10-brightgreen)](https://github.com/Morriz/itsUP)
+[![Tests: 87 passing](https://img.shields.io/badge/tests-87%20passing-brightgreen)](https://github.com/InstruktAI/itsUP)
+[![Code quality: 9.96/10](https://img.shields.io/badge/code%20quality-9.96%2F10-brightgreen)](https://github.com/InstruktAI/itsUP)
 
 _Lean, secure, automated, zero downtime<sup>\*</sup>, poor man's infra for services running in docker._
 
@@ -420,7 +420,7 @@ itsUP uses separate git repositories for configuration and secrets management:
 **Clone itsUP:**
 
 ```bash
-git clone https://github.com/Morriz/itsUP.git
+git clone https://github.com/InstruktAI/itsUP.git
 cd itsUP
 ```
 

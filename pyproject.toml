@@ -49,9 +49,9 @@ dev = [
 itsup = "itsup.cli:main"
 
 [project.urls]
-homepage = "https://github.com/morriz/itsUP"
-"Source Code" = "https://github.com/morriz/itsUP"
-"Bug Tracker" = "https://github.com/morriz/itsUP/issues"
+homepage = "https://github.com/InstruktAI/itsUP"
+"Source Code" = "https://github.com/InstruktAI/itsUP"
+"Bug Tracker" = "https://github.com/InstruktAI/itsUP/issues"
 
 [tool.setuptools.packages.find]
 include = ["itsup*", "lib*", "commands*", "api*", "bin*"]

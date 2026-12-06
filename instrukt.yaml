@@ -1,7 +1,7 @@
 # yaml-language-server: $schema=.instrukt/schemas/instrukt.schema.json
-schema_version: 6
+schema_version: 7
 project: itsup
 github:
-  repository: Morriz/itsUP
+  repository: InstruktAI/itsUP
 modules:
   todos: true

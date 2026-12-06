@@ -5,7 +5,7 @@ name: Build image
 #
 #   jobs:
 #     build:
-#       uses: Morriz/itsUP/.github/workflows/build.yml@main
+#       uses: InstruktAI/itsUP/.github/workflows/build.yml@main
 #       with:
 #         image-name: morriz/ai-assistant
 #       secrets: inherit

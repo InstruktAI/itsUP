@@ -20,7 +20,7 @@ jobs:
       - name: Checkout itsUP (VPN config)
         uses: actions/checkout@v6
         with:
-          repository: Morriz/itsUP
+          repository: InstruktAI/itsUP
 
       - name: Install OpenVPN
         run: |
