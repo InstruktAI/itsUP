@@ -1,9 +1,9 @@
 name: Reconcile
 
 # Shared reusable deploy workflow: holds the VPN + SSH plumbing in one place so
-# no caller repo copies it. Same-org callers may pass credentials with
-# `secrets: inherit`; cross-owner callers must pass the declared secrets
-# explicitly because GitHub Actions forbids `secrets: inherit` across owners.
+# no caller repo copies it. Callers in the same repository, organization, or
+# enterprise may pass credentials with `secrets: inherit`; callers outside that
+# boundary must pass the declared secrets explicitly.
 # Behaviour is selected by whether the caller sets the APP_NAME secret:
 #   - APP_NAME set   -> GET /update-upstream/<APP_NAME>: pull that app's fresh
 #     image and roll it out. App repos call this after their build-and-push.
