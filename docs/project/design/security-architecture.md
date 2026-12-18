@@ -197,8 +197,12 @@ complete.
   mode on the ARM64 host) or lacks an explicit host daemon rule, unattended
   desktop prompts under a default-deny `until restart` fallback time out into
   temporary `deny-until-restart` rules that break ingress or remote access until
-  cleared and can recur after reboot. The host configuration posture that
-  mitigates this lives in `project/itsup/spec/runtime-operations`.
+  cleared and can recur after reboot. A sender `proc` mode cannot identify at
+  all, because it sends on an unconnected UDP socket, gets DNS to the host's
+  configured resolvers and is denied everything else. That rule set must follow
+  `/etc/resolv.conf`, or those senders lose name resolution. The host
+  configuration posture that mitigates both lives in
+  `project/itsup/spec/runtime-operations`.
 - **Unresolved residual.** The originally compromised container was never
   positively identified; the architecture *contains* the exfiltration rather than
   removing the implant. The threat is assumed still present.
@@ -210,5 +214,6 @@ complete.
 - [project/itsup/spec/runtime-operations](../spec/runtime-operations.md)
 - [project/itsup/adr/0002-block-reverse-dns-egress](../adr/0002-block-reverse-dns-egress.md)
 - [project/itsup/adr/0007-opensnitch-proc-monitor-on-arm64](../adr/0007-opensnitch-proc-monitor-on-arm64.md)
+- [project/itsup/adr/0008-opensnitch-allows-dns-from-unidentified-senders](../adr/0008-opensnitch-allows-dns-from-unidentified-senders.md)
 - [project/itsup/spec/secrets-management](../spec/secrets-management.md)
 - [project/itsup/spec/api-surface](../spec/api-surface.md)

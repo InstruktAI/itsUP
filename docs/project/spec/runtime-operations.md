@@ -218,7 +218,22 @@ caveats).
   30-second stall). With a `deny` + `until restart` fallback, unmatched
   connections still create temporary `deny-until-restart` rules immediately, so
   required host `allow` rules must be present for `/usr/sbin/tailscaled`,
-  `/usr/local/bin/traefik`, and `/usr/bin/docker-proxy`. High-volume routine
+  `/usr/local/bin/traefik`, and `/usr/bin/docker-proxy`. That deny fallback,
+  together with the daemon's built-in deny while a UI is connected, is what
+  enforces the default-deny posture. The configured `DefaultAction` in
+  `default-config.json` applies only while no UI is connected. `proc` mode
+  cannot identify a sender that uses an unconnected UDP socket (for example a
+  statically-linked musl resolver), so the config sets `"InterceptUnknown": true`
+  and two `precedence` rules handle unidentified senders before any other rule
+  except `0-deny-always-arpa-53`. `0-resolvers-allow-53` allows tcp/udp port 53
+  to the nameservers in the host's `/etc/resolv.conf` from any sender, and its
+  `dest.ip` must be updated whenever `/etc/resolv.conf` changes.
+  `0-unknown-process-deny` denies everything else from an unidentified sender
+  (`process.id` `0`), which keeps those senders off the UI fallback and off the
+  any-process allow rules. The daemon live-reloads both the rules directory and
+  `default-config.json`, so these changes need no restart. Back up
+  `default-config.json` before editing it, and when enabling
+  `InterceptUnknown`, have both rules in place first. High-volume routine
   `allow` rules carry `"nolog": true`, and OpenSnitch UI's own retention
   (`purge_oldest=true`, `max_days=30`) bounds
   `/var/lib/opensnitch/opensnitch.sqlite3` for fast `opensnitch-ui` startup and
@@ -237,3 +252,4 @@ caveats).
 - [project/itsup/design/network-segmentation](../design/network-segmentation.md) — proxynet/ingress/egress design.
 - [project/itsup/policy/opensnitch-database](../policy/opensnitch-database.md) — read-only policy for the OpenSnitch SQLite database.
 - [project/itsup/adr/0007-opensnitch-proc-monitor-on-arm64](../adr/0007-opensnitch-proc-monitor-on-arm64.md) — why host OpenSnitch runs in proc monitor mode on ARM64.
+- [project/itsup/adr/0008-opensnitch-allows-dns-from-unidentified-senders](../adr/0008-opensnitch-allows-dns-from-unidentified-senders.md) — why unidentified senders may reach only the host resolvers.
