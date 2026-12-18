@@ -230,7 +230,9 @@ caveats).
   `dest.ip` must be updated whenever `/etc/resolv.conf` changes.
   `0-unknown-process-deny` denies everything else from an unidentified sender
   (`process.id` `0`), which keeps those senders off the UI fallback and off the
-  any-process allow rules. The daemon live-reloads both the rules directory and
+  any-process allow rules. It carries `"nolog": true` because its routine
+  traffic is high-volume; turn logging on temporarily to see which unidentified
+  senders are being denied. The daemon live-reloads both the rules directory and
   `default-config.json`, so these changes need no restart. Back up
   `default-config.json` before editing it, and when enabling
   `InterceptUnknown`, have both rules in place first. High-volume routine

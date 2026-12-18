@@ -73,11 +73,12 @@ deny for `dockerd` still matches first.
   even while the UI is disconnected, because the deny comes from a rule rather
   than from `ui.client.connected`. Before, a disconnected UI let their traffic
   through under the configured `DefaultAction: allow`.
-- Unidentified denials are now written to the OpenSnitch database under
-  `0-unknown-process-deny`, where they were previously dropped unrecorded. This
-  makes the class visible: root-owned DNS forwarding to the LAN router and
-  UPnP/NAT-PMP port-mapping probes, all of them denied before as well, show up
-  there. It also adds rows that the UI's retention bounds.
+- `0-unknown-process-deny` carries `"nolog": true`. With logging on, its
+  routine traffic (root-owned DNS forwarding to the LAN router and UPnP/NAT-PMP
+  port-mapping probes, all denied before as well, unrecorded) ran at tens of
+  rows a minute, tens of times the database's usual daily growth. That would
+  have undone the bounded-database posture. To see which unidentified senders
+  are being denied, set `nolog` to `false` temporarily.
 - `0-resolvers-allow-53` pins resolver addresses. When `/etc/resolv.conf`
   changes (Tailscale DNS settings, DHCP, resolvconf), the rule's `dest.ip` must
   be updated, or unidentified senders lose DNS again while identified ones are
