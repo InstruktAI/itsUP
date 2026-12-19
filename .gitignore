@@ -14,7 +14,11 @@ __pycache__
 .*_cache
 .venv
 *.egg-info/
-/data/
+/data/*
+!/data/whitelist/
+/data/whitelist/*
+# Curated known-good IPs ship with itsUP; the monitor and OpenSnitch read the whole directory
+!/data/whitelist/known-good-ips.txt
 /htmlcov/
 /proxy/
 /reports/

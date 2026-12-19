@@ -39,9 +39,16 @@ record the incident history that motivated it.
   DNS history survives restarts; bootstrapped from 48h of honeypot logs on first
   run (`core.py:_load_dns_registry`, `DNS_CACHE_WINDOW_HOURS = 48` in
   `monitor/constants.py:30`).
-- **IP lists** — whitelist `data/whitelist/whitelist-outbound-ips.txt` and
-  blacklist `data/blacklist/blacklist-outbound-ips.txt`, one IPv4 per line with
-  optional `# comment` (`monitor/constants.py:19-20`; `monitor.lists.IPList`).
+- **IP lists** — the operator's whitelist `data/whitelist/whitelist-outbound-ips.txt`,
+  the curated known-good list `data/whitelist/known-good-ips.txt`, and the blacklist
+  `data/blacklist/blacklist-outbound-ips.txt`, one IPv4 per line with optional
+  `# comment` (`monitor/constants.py`; `monitor.lists.IPList`). The known-good
+  list is the one file under `data/` that git tracks, so an update replaces it.
+  It holds IPs every installation trusts, such as public DNS resolvers, which
+  never have a forward lookup of their own and would otherwise always count as
+  hardcoded. The monitor only reads it, and local entries belong in the
+  operator's whitelist. OpenSnitch's whitelist rule reads the whole
+  `data/whitelist/` directory, so it sees both files.
 - **OpenSnitch DB** (optional, `--use-opensnitch`) —
   `/var/lib/opensnitch/opensnitch.sqlite3`, **SELECT-only** (`monitor/opensnitch.py`).
 
@@ -77,10 +84,12 @@ record the incident history that motivated it.
 1. **No DNS history ⇒ hardcoded IP.** A non-private destination IP absent from
    the DNS cache is treated as malware-indicative and handled
    (`core.py:check_direct_connections`, `core.py:_handle_hardcoded_ip_detection`).
-2. **Whitelist outranks blacklist.** `add_to_blacklist` returns early for a
-   whitelisted IP; a newly whitelisted IP is removed from the blacklist and its
-   DROP rule cleared on list reload (`core.py:add_to_blacklist`,
-   `core.py:check_list_updates`).
+2. **Whitelist outranks blacklist.** An IP on either whitelist file is never
+   blacklisted (`core.py:add_to_blacklist`). A whitelisted IP is removed from
+   the blacklist and its DROP rule is lifted when its list file changes, and
+   for all whitelisted IPs at every start, so an IP added by an update is
+   released too (`core.py:release_whitelisted`, `core.py:check_list_updates`,
+   `core.py:run`).
 3. **Private IPs are never flagged.** RFC-1918, loopback, and link-local
    destinations are skipped before detection (`core.py:is_private_ip`,
    `monitor_direct_connections` private-IP guard, `constants.py:PRIVATE_IP_RANGES`).

@@ -18,6 +18,8 @@ LOG_FILE = os.path.join(PROJECT_ROOT, "logs", "monitor.log")
 OPENSNITCH_DB = os.getenv("OPENSNITCH_DB", "/var/lib/opensnitch/opensnitch.sqlite3")
 BLACKLIST_FILE = os.path.join(PROJECT_ROOT, "data", "blacklist", "blacklist-outbound-ips.txt")
 WHITELIST_FILE = os.path.join(PROJECT_ROOT, "data", "whitelist", "whitelist-outbound-ips.txt")
+# Curated in git and replaced on update; operators add local entries to WHITELIST_FILE
+KNOWN_GOOD_FILE = os.path.join(PROJECT_ROOT, "data", "whitelist", "known-good-ips.txt")
 DNS_REGISTRY_FILE = os.path.join(PROJECT_ROOT, "data", "dns-registry.json")
 
 # Container Names

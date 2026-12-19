@@ -118,6 +118,11 @@ sed -i '/1.2.3.4/d' data/blacklist/blacklist-outbound-ips.txt
 # Monitor auto-reloads files every 5 seconds
 ```
 
+IPs every installation trusts (public DNS resolvers) ship in
+`data/whitelist/known-good-ips.txt`, which git tracks and updates replace. To
+add one for every installation, edit it in the repository; local entries go in
+`whitelist-outbound-ips.txt`.
+
 ### Clear iptables Rules
 
 ```bash

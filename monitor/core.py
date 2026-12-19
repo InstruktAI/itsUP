@@ -26,6 +26,7 @@ from .constants import (
     DNS_CACHE_WINDOW_HOURS,
     DNS_REGISTRY_FILE,
     HONEYPOT_CONTAINER,
+    KNOWN_GOOD_FILE,
     LOG_FILE,
     LOG_LEVEL,
     OPENSNITCH_POLL_INTERVAL,
@@ -102,10 +103,13 @@ class ContainerMonitor:
             threading.Lock(),
             header_comment="# Whitelist - IPs that should not be logged or blocked",
         )
+        # Curated known-good IPs shipped with itsUP; read-only to the monitor
+        self.known_good = IPList(KNOWN_GOOD_FILE, threading.Lock(), create_missing=False)
 
         # Load IP lists
         self.blacklist.load(skip_if_empty=skip_sync)
         self.whitelist.load()
+        self.known_good.load()
 
         # Load DNS registry (persistent IP → domains mapping)
         if not skip_sync:
@@ -395,7 +399,7 @@ class ContainerMonitor:
     def add_to_blacklist(self, ip: str, log_msg: bool = True) -> None:
         """Add IP to blacklist and optionally block in iptables."""
         # Never blacklist whitelisted IPs
-        if self.whitelist.contains(ip):
+        if self.is_whitelisted(ip):
             return
 
         # Add to blacklist (handles skip_sync internally)
@@ -441,22 +445,29 @@ class ContainerMonitor:
                 for ip in added:
                     self.iptables.add_drop_rule(ip, log=True)
 
-        # Check whitelist
-        if self.whitelist.has_changed():
-            logger.info("🔄 Whitelist file changed, reloading...")
-            old = self.whitelist.reload()
-            added = self.whitelist.get_all() - old
+        # Check whitelists (operator whitelist and curated known-good list)
+        for allowed in (self.whitelist, self.known_good):
+            if allowed.has_changed():
+                logger.info(f"🔄 {os.path.basename(allowed.filepath)} changed, reloading...")
+                old = allowed.reload()
+                added = allowed.get_all() - old
+                if added:
+                    self.release_whitelisted(added)
 
-            if added:
-                # Remove newly whitelisted IPs from blacklist
-                removed_count = self.blacklist.remove_ips(added)
-                if removed_count > 0:
-                    logger.info(f"🔄 Removed {removed_count} newly whitelisted IPs from blacklist")
+    def is_whitelisted(self, ip: str) -> bool:
+        """Check the operator whitelist and the curated known-good list."""
+        return self.whitelist.contains(ip) or self.known_good.contains(ip)
 
-                    # Remove from iptables too
-                    if not self.report_only:
-                        for ip in added:
-                            self.iptables.remove_drop_rule(ip)
+    def release_whitelisted(self, ips: set[str]) -> None:
+        """Whitelist outranks blacklist: remove ips from the blacklist and lift their DROP rules."""
+        removed_count = self.blacklist.remove_ips(ips)
+        if removed_count > 0:
+            logger.info(f"🔄 Removed {removed_count} whitelisted IPs from blacklist")
+
+        if not self.report_only:
+            for ip in ips:
+                if self.iptables.is_ip_blocked(ip):
+                    self.iptables.remove_drop_rule(ip)
 
     def monitor_honeypot(self) -> None:
         """Monitor DNS honeypot for queries."""
@@ -599,7 +610,7 @@ class ContainerMonitor:
                     continue
 
                 # Check if in whitelist
-                if self.whitelist.contains(dst_ip):
+                if self.is_whitelisted(dst_ip):
                     logger.info(f"🔍 Direct: {container_name} → {dst_ip}:{dst_port} - whitelisted")
                     continue
 
@@ -806,7 +817,7 @@ class ContainerMonitor:
             container_name = self.get_container_from_ip(src_ip) or f"container-{src_ip}"
 
             # Skip if already in blacklist/whitelist
-            if self.blacklist.contains(dst_ip) or self.whitelist.contains(dst_ip):
+            if self.blacklist.contains(dst_ip) or self.is_whitelisted(dst_ip):
                 continue
 
             # Check DNS cache
@@ -898,6 +909,10 @@ class ContainerMonitor:
         self._setup_signal_handlers()
         self.update_container_mapping()
         self._setup_iptables()
+
+        # A whitelist entry may predate this start (e.g. a curated IP shipped by an update)
+        if not self.skip_sync:
+            self.release_whitelisted(self.whitelist.get_all() | self.known_good.get_all())
 
         # Load OpenSnitch blocks for cross-reference if enabled
         if self.use_opensnitch:
