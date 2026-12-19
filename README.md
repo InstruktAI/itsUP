@@ -386,7 +386,7 @@ journalctl -u itsup-monitor
 itsup monitor report
 ```
 
-**Note**: `itsup run` keeps the monitor's mode across restarts and reboots: blocking unless `itsup monitor start --report-only` chose detection only.
+**Note**: `itsup run` keeps the monitor's mode across restarts and reboots: blocking unless `itsup monitor start --report-only` chose detection only. Installations upgraded from a version whose `itsup run` forced report-only still hold `MONITOR_FLAGS=--report-only` and stay in report-only until `itsup monitor start` switches them to blocking. Check the mode with `cat .itsup-monitor.env`.
 
 **📖 For complete documentation, see [monitor/README.md](monitor/README.md)**
 

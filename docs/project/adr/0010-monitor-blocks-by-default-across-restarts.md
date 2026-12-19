@@ -43,6 +43,10 @@ so the mode the monitor reports is the mode it enforces.
   in report-only before blocking is switched back on.
 - Switching modes is one command, `itsup monitor start [--report-only]`, and it
   holds until the next such command.
+- An installation upgraded from a version whose `itsup run` forced report-only
+  still holds `--report-only` in its flags file, which is indistinguishable from
+  an operator's choice, so it stays in report-only until an operator runs
+  `itsup monitor start`.
 
 ## Alternatives Considered
 

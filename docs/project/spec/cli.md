@@ -22,7 +22,9 @@ in `project/itsup/spec/secrets-management`.
   them through it rather than spawning processes of its own. The monitor starts
   in the mode the supervisor-read flags file holds, which `itsup monitor start`
   writes; `run` writes the **blocking** default only when that file is absent,
-  so a reboot keeps the operator's mode. Before starting anything, `run` regenerates
+  so a reboot keeps the operator's mode. An installation upgraded from a version
+  whose `run` forced report-only keeps that file's `--report-only` until
+  `itsup monitor start` switches it to blocking. Before starting anything, `run` regenerates
   proxy artifacts (`write_proxy_artifacts()`) and aborts if that fails. At boot
   it intentionally does **not** pull images (the host's own DNS may not be up
   yet). On any stack failure `run` exits with that stack's subprocess
