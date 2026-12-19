@@ -240,12 +240,11 @@ caveats).
   (`purge_oldest=true`, `max_days=30`) bounds
   `/var/lib/opensnitch/opensnitch.sqlite3` for fast `opensnitch-ui` startup and
   `itsup-monitor` queries while the database remains strictly read-only to
-  itsUP code and agents (`project/itsup/policy/opensnitch-database`). Because
-  that UI purge expires older `deny` rows as well, `itsup monitor cleanup`
-  (`bin/monitor.py --cleanup`) treats any blacklisted IP whose last reverse-DNS
-  block aged past `max_days` as absent from OpenSnitch history and will propose
-  whitelisting it — review older blacklist entries before confirming cleanup
-  moves.
+  itsUP code and agents (`project/itsup/policy/opensnitch-database`). That
+  purge also expires older `deny` rows, so absence from OpenSnitch history
+  proves nothing about an IP. `itsup monitor cleanup` therefore proposes moving
+  a blacklisted IP to the whitelist only when there is a recorded forward DNS
+  lookup for it (`project/itsup/design/container-security-monitor`).
 
 ## See Also
 

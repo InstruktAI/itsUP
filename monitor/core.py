@@ -917,7 +917,7 @@ class ContainerMonitor:
         # Load OpenSnitch blocks for cross-reference if enabled
         if self.use_opensnitch:
             count = self.opensnitch.get_recent_block_count(hours=24)
-            logger.info(f"📊 Found {count} blocks in last 24 hours (0-deny-arpa-53)")
+            logger.info(f"📊 Found {count} reverse-DNS blocks in last 24 hours")
             self._load_opensnitch_blocks()
 
         # Historical analysis

@@ -107,7 +107,10 @@ record the incident history that motivated it.
    arrival (`CONNECTION_GRACE_PERIOD = 3.0` in `constants.py:32`;
    `core.py:check_direct_connections`).
 8. **OpenSnitch access is read-only and confined to one rule.** Queries SELECT
-   `rule = '0-deny-arpa-53'` rows; the DB is never written
+   only rows of the reverse-DNS deny rule, under any name listed in
+   `OPENSNITCH_ARPA_DENY_RULES` (`monitor/constants.py`): the repository's
+   `0-deny-arpa-53` and the host-installed `0-deny-always-arpa-53`, since the DB
+   keeps whichever name recorded a block. The DB is never written
    (`monitor/opensnitch.py`). See `project/itsup/policy/opensnitch-database`.
 
 ## Primary flows
@@ -133,7 +136,7 @@ named reason and `itsup run` skips the monitor step there.
   iptables DROP. This is the mode `itsup run` starts the monitor in.
 - **Protection** (default, no flags) — detect plus insert iptables DROP rules.
 - **OpenSnitch cross-reference** (`--use-opensnitch`) — adds a thread that reads
-  OpenSnitch's `0-deny-arpa-53` blocks and annotates blacklist entries as
+  OpenSnitch's reverse-DNS deny blocks and annotates blacklist entries as
   `CONFIRMED by OpenSnitch` or `needs review`; composes with either mode above.
   Requires the DB to exist or startup exits (`bin/monitor.py:241`).
 
@@ -167,7 +170,7 @@ replies and persists new entries to `data/dns-registry.json`.
 
 1. Map containers (`update_container_mapping`) and ensure the iptables LOG rule
    exists (`_setup_iptables`).
-2. If `--use-opensnitch`, load historical `0-deny-arpa-53` blocks for
+2. If `--use-opensnitch`, load historical reverse-DNS deny blocks for
    cross-reference (`_load_opensnitch_blocks`).
 3. Historical scan: parse `journalctl -k` since the last processed timestamp
    (read from `logs/monitor.log`) and flag any past hardcoded IPs
@@ -182,9 +185,14 @@ replies and persists new entries to `data/dns-registry.json`.
 Operators edit the whitelist/blacklist files directly; `periodic_tasks` reloads
 them every 5s (`PERIODIC_TASK_INTERVAL = 5`), syncing iptables for added/removed
 IPs (`check_list_updates`). `itsup monitor cleanup` (`bin/monitor.py:cleanup_blacklist`)
-reviews the blacklist for false positives — primary source OpenSnitch
-`0-deny-arpa-53` blocks, fallback dnsmasq DNS history — and interactively moves
-unconfirmed IPs to the whitelist.
+reviews the blacklist for false positives and decides each IP on positive
+evidence only. An IP whose reverse lookup OpenSnitch denied stays blacklisted
+as a confirmed threat. An IP with a recorded forward DNS lookup, in the
+persistent registry or the honeypot logs, is proposed for the whitelist. Any
+other IP stays. Absence from OpenSnitch never counts as evidence of innocence,
+because its history expires and can be missing. Confirmed moves are appended
+to the whitelist and removed from the blacklist without rewriting entries
+added meanwhile.
 
 ## Failure modes
 

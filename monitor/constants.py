@@ -16,6 +16,10 @@ load_dotenv(os.path.join(PROJECT_ROOT, ".env"))
 # File Paths
 LOG_FILE = os.path.join(PROJECT_ROOT, "logs", "monitor.log")
 OPENSNITCH_DB = os.getenv("OPENSNITCH_DB", "/var/lib/opensnitch/opensnitch.sqlite3")
+# Names the reverse-DNS deny rule is recorded under: the repository's rule file
+# (opensnitch/0-deny-arpa-53.json) and the copy installed on the container host.
+# The OpenSnitch DB keeps whichever name the rule had when a block was recorded.
+OPENSNITCH_ARPA_DENY_RULES = ("0-deny-arpa-53", "0-deny-always-arpa-53")
 BLACKLIST_FILE = os.path.join(PROJECT_ROOT, "data", "blacklist", "blacklist-outbound-ips.txt")
 WHITELIST_FILE = os.path.join(PROJECT_ROOT, "data", "whitelist", "whitelist-outbound-ips.txt")
 # Curated in git and replaced on update; operators add local entries to WHITELIST_FILE

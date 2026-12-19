@@ -6,9 +6,9 @@ Real-time monitoring of container network activity to detect and block malicious
 See monitor/ package for implementation details.
 """
 
+import json
 import os
 import re
-import sqlite3
 import subprocess
 import sys
 from datetime import datetime
@@ -18,7 +18,7 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from lib.log_setup import configure_daemon_logging
 from monitor import (
-    BLACKLIST_FILE,
+    DNS_REGISTRY_FILE,
     HONEYPOT_CONTAINER,
     LOG_FILE,
     OPENSNITCH_DB,
@@ -49,151 +49,96 @@ def clear_iptables_rules() -> None:
 
 def cleanup_blacklist() -> None:
     """
-    Cleanup mode: Identify false positives using OpenSnitch verification.
+    Cleanup mode: move blacklisted IPs with forward-DNS evidence to the whitelist.
 
-    Compares blacklist against OpenSnitch's historical block data to identify
-    false positives. Uses DNS logs as secondary source.
+    Only positive evidence proposes a move: a recorded forward DNS lookup (the
+    persistent DNS registry or the honeypot logs). An IP whose reverse lookup
+    OpenSnitch denied stays blacklisted. Absence from OpenSnitch proves nothing,
+    because OpenSnitch history expires and only covers hosts running it.
     """
     print("🧹 Cleanup mode: Analyzing blacklist for false positives...")
 
-    # Create monitor instance to reuse methods
+    # Reuse the monitor's IP helpers; skip_sync keeps construction free of file
+    # side effects, so the blacklist is loaded explicitly
     monitor = ContainerMonitor(skip_sync=True, report_only=True, use_opensnitch=False)
-
-    # Read blacklist
+    monitor.blacklist.load()
     blacklisted = monitor.blacklist.get_all()
     print(f"📋 Found {len(blacklisted)} IPs in blacklist")
 
-    # Try PRIMARY source: OpenSnitch DB
-    opensnitch_available = False
-    opensnitch_blocked_ips = set()
-
+    # Confirmed threats: IPs whose reverse lookup OpenSnitch denied
+    opensnitch_blocked_ips: set[str] = set()
     if os.path.exists(OPENSNITCH_DB):
-        print("🔍 PRIMARY: Checking OpenSnitch database...")
-        try:
-            conn = sqlite3.connect(OPENSNITCH_DB)
-            cursor = conn.cursor()
+        for dst_host, _ in OpenSnitchIntegration().get_all_arpa_blocks():
+            ip = OpenSnitchIntegration.extract_ip_from_arpa(dst_host or "")
+            if ip and monitor.is_valid_ip(ip) and not monitor.is_private_ip(ip):
+                opensnitch_blocked_ips.add(ip)
+        print(f"✅ Found {len(opensnitch_blocked_ips)} IPs with OpenSnitch reverse-DNS denials (confirmed threats)")
+    else:
+        print("ℹ️  OpenSnitch DB not found - no confirmed-threat source")
 
-            # Get all ARPA reverse DNS blocks
-            cursor.execute("""
-                SELECT DISTINCT dst_host
-                FROM connections
-                WHERE rule = '0-deny-arpa-53'
-                AND dst_host LIKE '%.in-addr.arpa'
-            """)
-
-            rows = cursor.fetchall()
-            conn.close()
-
-            # Extract IPs from ARPA queries
-            for (dst_host,) in rows:
-                ip = OpenSnitchIntegration.extract_ip_from_arpa(dst_host)
-                if ip and monitor.is_valid_ip(ip) and not monitor.is_private_ip(ip):
-                    opensnitch_blocked_ips.add(ip)
-
-            print(f"✅ Found {len(opensnitch_blocked_ips)} IPs blocked by OpenSnitch (confirmed threats)")
-            opensnitch_available = True
-
-        except Exception as e:
-            print(f"⚠️  OpenSnitch query failed: {e}")
-            print("📋 Falling back to DNS log analysis...")
-
-    # FALLBACK: Parse DNS logs
-    print("🔍 SECONDARY: Parsing DNS logs from honeypot...")
+    # Forward-DNS evidence: persistent registry, then honeypot logs
     dns_cache: dict[str, set[str]] = {}
+    try:
+        with open(DNS_REGISTRY_FILE, "r") as f:
+            for ip, domains in json.load(f).items():
+                dns_cache.setdefault(ip, set()).update(domains)
+        print(f"✅ Found {len(dns_cache)} IPs in DNS registry")
+    except FileNotFoundError:
+        print("ℹ️  No DNS registry yet")
+    except (OSError, ValueError) as e:
+        print(f"⚠️  Failed to read DNS registry: {e}")
 
     try:
         result = subprocess.run(["docker", "logs", HONEYPOT_CONTAINER], capture_output=True, text=True, timeout=30)
-        dns_logs = result.stdout
-
-        # Build IP → domains mapping
         reply_pattern = re.compile(r"reply ([\w\.\-]+) is ([\d\.]+)")
-
-        for line in dns_logs.split("\n"):
+        for line in result.stdout.split("\n"):
             match = reply_pattern.search(line)
             if match:
                 domain, ip = match.groups()
                 if monitor.is_valid_ip(ip) and not monitor.is_private_ip(ip):
-                    if ip not in dns_cache:
-                        dns_cache[ip] = set()
-                    dns_cache[ip].add(domain)
-
-        print(f"✅ Found {len(dns_cache)} unique IPs in DNS history")
-
+                    dns_cache.setdefault(ip, set()).add(domain)
+        print(f"✅ {len(dns_cache)} IPs with forward-DNS history in total")
     except Exception as e:
         print(f"⚠️  Failed to get DNS logs: {e}")
-        if not opensnitch_available:
-            print("❌ Both OpenSnitch and DNS logs unavailable - cannot proceed")
-            sys.exit(1)
 
     # Analyze blacklist
-    to_whitelist = []
-    to_keep = []
+    to_whitelist: list[tuple[str, set[str]]] = []
+    to_keep: list[str] = []
 
-    for ip in blacklisted:
-        # PRIMARY check: Is this IP in OpenSnitch blocks?
-        if opensnitch_available:
-            if ip in opensnitch_blocked_ips:
-                # Confirmed threat - keep in blacklist
-                reason = "OpenSnitch blocked reverse DNS"
-                print(f"🚨 {ip} → {reason} (CONFIRMED THREAT)")
-                to_keep.append(ip)
-            else:
-                # NOT in OpenSnitch blocks - likely false positive
-                domains = dns_cache.get(ip, set())
-                if domains:
-                    reason = f"DNS: {', '.join(sorted(domains)[:2])}"
-                else:
-                    reason = "NOT in OpenSnitch blocks"
-                print(f"✅ {ip} → {reason} (FALSE POSITIVE)")
-                to_whitelist.append((ip, domains if domains else {"unknown"}))
+    for ip in sorted(blacklisted):
+        domains = dns_cache.get(ip, set())
+        if ip in opensnitch_blocked_ips:
+            print(f"🚨 {ip} → OpenSnitch denied its reverse lookup (CONFIRMED THREAT)")
+            to_keep.append(ip)
+        elif domains:
+            print(f"✅ {ip} → DNS: {', '.join(sorted(domains)[:3])} (FALSE POSITIVE)")
+            to_whitelist.append((ip, domains))
         else:
-            # FALLBACK: Use DNS history only
-            if ip in dns_cache:
-                domains = dns_cache[ip]
-                print(f"⚠️  {ip} → {', '.join(sorted(domains)[:3])} (LIKELY FALSE POSITIVE - confirm)")
-                to_whitelist.append((ip, domains))
-            else:
-                print(f"🚨 {ip} → NO DNS history (KEEP IN BLACKLIST)")
-                to_keep.append(ip)
+            print(f"🚨 {ip} → NO DNS history (KEEP IN BLACKLIST)")
+            to_keep.append(ip)
 
     # Summary
     print("\n📊 Summary:")
-    if opensnitch_available:
-        print("   ✅ Source: OpenSnitch DB (PRIMARY - high confidence)")
-    else:
-        print("   ⚠️  Source: DNS logs only (FALLBACK - requires confirmation)")
     print(f"   False positives (move to whitelist): {len(to_whitelist)}")
-    print(f"   Real threats (keep in blacklist): {len(to_keep)}")
+    print(f"   Kept in blacklist: {len(to_keep)}")
 
-    if to_whitelist:
-        if opensnitch_available:
-            confirm = input(f"\n❓ Move {len(to_whitelist)} IPs to whitelist? [y/N]: ")
-        else:
-            print("\n⚠️  WARNING: Using DNS logs only (OpenSnitch unavailable)")
-            print("   Some false positives may be missed if DNS logs are incomplete")
-            confirm = input(f"\n❓ Move {len(to_whitelist)} IPs to whitelist? [y/N]: ")
-
-        if confirm.lower() == "y":
-            # Add to whitelist
-            with open(WHITELIST_FILE, "a") as f:
-                for ip, domains in to_whitelist:
-                    if domains:
-                        f.write(f"{ip}  # {', '.join(sorted(domains)[:2])}\n")
-                    else:
-                        f.write(f"{ip}\n")
-
-            # Remove from blacklist
-            with open(BLACKLIST_FILE, "w") as f:
-                f.write("# Outbound blacklist - one IP per line\n")
-                for ip in sorted(to_keep):
-                    f.write(f"{ip}\n")
-
-            print(f"✅ Moved {len(to_whitelist)} IPs to whitelist")
-            print(f"✅ Kept {len(to_keep)} IPs in blacklist")
-        else:
-            print("❌ Cancelled")
-    else:
+    if not to_whitelist:
         print("\n✅ No false positives found!")
+        return
+
+    confirm = input(f"\n❓ Move {len(to_whitelist)} IPs to whitelist? [y/N]: ")
+    if confirm.lower() != "y":
+        print("❌ Cancelled")
+        return
+
+    with open(WHITELIST_FILE, "a") as f:
+        for ip, domains in to_whitelist:
+            f.write(f"{ip}  # {', '.join(sorted(domains)[:2])}\n")
+
+    # Remove only the moved IPs, keeping anything added to the blacklist meanwhile
+    removed = monitor.blacklist.remove_ips({ip for ip, _ in to_whitelist})
+    print(f"✅ Moved {len(to_whitelist)} IPs to whitelist ({removed} removed from blacklist)")
+    print(f"✅ Kept {len(to_keep)} IPs in blacklist")
 
 
 def main() -> None:
