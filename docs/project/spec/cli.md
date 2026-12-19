@@ -20,9 +20,9 @@ in `project/itsup/spec/secrets-management`.
   monitor**. The two container stacks come up through `docker compose`; the API
   and the monitor are **daemon units the host supervisor owns**, so `run` starts
   them through it rather than spawning processes of its own. The monitor starts
-  in **report-only mode** — `run` writes that mode into the supervisor-read flags
-  file before starting the unit — and full blocking protection requires a
-  separate `itsup monitor start`. Before starting anything, `run` regenerates
+  in the mode the supervisor-read flags file holds, which `itsup monitor start`
+  writes; `run` writes the **blocking** default only when that file is absent,
+  so a reboot keeps the operator's mode. Before starting anything, `run` regenerates
   proxy artifacts (`write_proxy_artifacts()`) and aborts if that fails. At boot
   it intentionally does **not** pull images (the host's own DNS may not be up
   yet). On any stack failure `run` exits with that stack's subprocess
@@ -76,9 +76,8 @@ in `project/itsup/spec/secrets-management`.
     self-restart. A bare `itsup run` does **not** apply it: `run`'s API step is
     a start verb, which no-ops on an active unit.
   - **Linux monitor** — `itsup monitor start`, `sudo systemctl restart
-    itsup-monitor`, or any `itsup run`, whose monitor step rewrites
-    `MONITOR_FLAGS` and restarts the unit (and therefore also resets the mode to
-    report-only).
+    itsup-monitor`, or any `itsup run`, whose monitor step restarts the unit in
+    the mode `MONITOR_FLAGS` already holds.
   - **macOS API** — `itsup down` then `itsup run`, the only sequence that
     unloads and re-registers the job.
 
@@ -207,3 +206,4 @@ The CLI emits only these — there is no 2/3/130 contract.
 - [project/itsup/design/itsup-cli](../design/itsup-cli.md)
 - [project/itsup/spec/secrets-management](secrets-management.md)
 - [project/itsup/design/deployment-orchestration](../design/deployment-orchestration.md)
+- [project/itsup/adr/0010-monitor-blocks-by-default-across-restarts](../adr/0010-monitor-blocks-by-default-across-restarts.md)

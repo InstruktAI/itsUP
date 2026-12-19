@@ -2,14 +2,20 @@
 # Do not edit on the host: add local entries to whitelist-outbound-ips.txt instead.
 # Read by the container security monitor (never blacklisted or blocked) and by
 # OpenSnitch's 0-whitelist-allow-arpa-53 rule, which loads this whole directory.
-# Public DNS resolvers are listed because nobody resolves a resolver's own name,
-# so the monitor would otherwise always see them as hardcoded IPs.
+# Public DNS resolvers and DNS-over-HTTPS endpoints are listed because a resolver
+# reaches them without a lookup the honeypot sees (plain resolvers by IP, DoH
+# endpoints through bootstrap DNS), so the monitor would otherwise always see
+# them as hardcoded IPs.
 
 # Cloudflare DNS
 1.1.1.1
 1.0.0.1
 
-# Google Public DNS
+# Cloudflare DNS-over-HTTPS (cloudflare-dns.com)
+104.16.248.249
+104.16.249.249
+
+# Google Public DNS (also dns.google, its DNS-over-HTTPS name)
 8.8.8.8
 8.8.4.4
 

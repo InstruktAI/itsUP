@@ -207,7 +207,7 @@ The `itsup` CLI is the main interface for managing your infrastructure. It provi
 itsup init                           # Initialize installation (clone repos, copy samples, setup git integration)
 
 # Orchestrated Operations
-itsup run                            # Run complete stack (orchestrated: dns→proxy→api→monitor in report-only mode)
+itsup run                            # Run complete stack (orchestrated: dns→proxy→api→monitor, in its persisted mode)
 
 # Stack-Specific Operations
 # Every stack follows the same pattern: up, down, restart, logs [service]
@@ -313,12 +313,12 @@ itsUP separates what you read from what it records:
 
 **Orchestrated vs Stack Operations:**
 
-- `itsup run` = Full orchestrated startup (dns→proxy→api→monitor in report-only mode) in correct dependency order
+- `itsup run` = Full orchestrated startup (dns→proxy→api→monitor) in correct dependency order
 - `itsup dns up` = Stack-specific operation (just DNS)
 - `itsup proxy up` = Stack-specific operation (just proxy)
 - Different semantics: `run` does everything, stack commands are surgical
 
-**Note**: `itsup run` starts the monitor in report-only mode (detection without blocking). For full protection with blocking, use `itsup monitor start`.
+**Note**: `itsup run` starts the monitor in the mode last set with `itsup monitor start`, and in blocking mode when none was set. Switch with `itsup monitor start` or `itsup monitor start --report-only`.
 
 ### Utility scripts
 
@@ -386,7 +386,7 @@ journalctl -u itsup-monitor
 itsup monitor report
 ```
 
-**Note**: `itsup run` automatically starts the monitor in report-only mode for safe operation during infrastructure startup. To enable active blocking, explicitly run `itsup monitor start`.
+**Note**: `itsup run` keeps the monitor's mode across restarts and reboots: blocking unless `itsup monitor start --report-only` chose detection only.
 
 **📖 For complete documentation, see [monitor/README.md](monitor/README.md)**
 

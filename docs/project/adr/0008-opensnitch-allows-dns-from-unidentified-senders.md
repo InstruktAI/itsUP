@@ -7,6 +7,10 @@ number: 8
 
 # OpenSnitch Allows DNS From Unidentified Senders to the Host Resolvers — ADR
 
+## Status
+
+Superseded in part by ADR-0009.
+
 ## Context
 
 Host OpenSnitch runs in `proc` monitor mode on the ARM64 container host

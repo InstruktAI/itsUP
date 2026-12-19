@@ -19,7 +19,7 @@ Compressed sections (headed by document name) hold rules, not prose: `MUST` requ
 ## project/itsup/policy/opensnitch-database
 
 - OpenSnitch DB = SQLite file resolved from `OPENSNITCH_DB` env override, default `/var/lib/opensnitch/opensnitch.sqlite3` (`monitor/constants.py:18`); policy applies to whatever path it resolves to.
-- MUST treat OpenSnitch DB as read-only and issue `SELECT` queries only -- durable forensic audit log whose `0-deny-arpa-53` reverse-DNS blocks confirm threats and validate blacklist cleanup.
+- MUST treat OpenSnitch DB as read-only and issue `SELECT` queries only -- durable forensic audit log whose reverse-DNS deny blocks (rule `0-deny-arpa-53`, on host `0-deny-always-arpa-53`) confirm threats and validate blacklist cleanup.
 - NEVER issue `DELETE`, `UPDATE`, `INSERT`, or any schema-altering statement against the OpenSnitch DB.
 - NEVER `mv`, `cp`, `rm`, rename, truncate, or otherwise touch the DB file or its journal/WAL siblings -- destroys forensic evidence and breaks monitor confirmation (`monitor/opensnitch.py`, `bin/monitor.py:cleanup_blacklist`).
 - MUST handle false positives by editing `data/whitelist/whitelist-outbound-ips.txt`, `data/blacklist/blacklist-outbound-ips.txt`, and iptables rules; NEVER remove rows from the OpenSnitch DB.

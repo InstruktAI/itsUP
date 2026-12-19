@@ -1,5 +1,5 @@
 ---
-description: 'itsUP defense-in-depth: the layered controls (network segmentation, reverse-DNS egress block, OpenSnitch monitor, DNS honeypot, SOPS/age secrets, apikey API auth), the threat model they answer, how an exfiltration attempt is detected and blocked, and what defeats each layer.'
+description: 'itsUP defense-in-depth: the layered controls (network segmentation, container-security monitor with iptables blocking, reverse-DNS deny, DNS honeypot, SOPS/age secrets, apikey API auth), the threat model they answer, how an exfiltration attempt is detected and blocked, and what defeats each layer.'
 ---
 
 # Security Architecture — Design
@@ -19,12 +19,17 @@ Six layers compose, each closing a gap the others leave open:
 
 1. **Network segmentation** — default-deny reachability between projects so a
    compromised container cannot move laterally (`project/itsup/design/network-segmentation`).
-2. **Egress control via reverse-DNS block** — the `0-deny-arpa-53` OpenSnitch
-   rule that drops direct-IP outbound connections while leaving DNS-resolved
-   traffic intact (the decision is recorded in `project/itsup/adr/0002-block-reverse-dns-egress`).
-3. **Container-security monitor** — a correlation engine that turns OpenSnitch
-   blocks into auto-blacklisted IPs and flags the connecting container
-   (`project/itsup/design/container-security-monitor`).
+2. **Reverse-DNS deny** — the OpenSnitch rule (`0-deny-arpa-53` in the
+   repository, installed on the host as `0-deny-always-arpa-53`) that denies the
+   reverse-DNS (`in-addr.arpa`) queries `dockerd` forwards for containers
+   (`project/itsup/adr/0002-block-reverse-dns-egress`). It does not interpose on
+   a container's connection to a raw IP: that connection completes unless the
+   monitor has blocked the IP.
+3. **Container-security monitor** — the egress control for direct-IP
+   connections. It logs every new outbound TCP connection from every Docker
+   bridge, blacklists a destination no container resolved through the honeypot,
+   flags the connecting container and, in blocking mode, drops all further
+   container traffic to it (`project/itsup/design/container-security-monitor`).
 <!-- planned-change:dns-fallback-off-proxynet -->
 4. **DNS honeypot** — a logging dnsmasq instance that records every forward DNS
    query, providing the "did anyone resolve this IP?" oracle the monitor needs.
@@ -57,7 +62,8 @@ layers** is the load-bearing fact.
 - Per-project `itsup-project.yml` `ingress`/`egress` declarations (drives the
   network-segmentation layer).
 - The OpenSnitch rule `opensnitch/0-deny-arpa-53.json` and its SQLite
-  `connections` table (drives the egress + monitor layers).
+  `connections` table (drives the reverse-DNS deny and the monitor's
+  confirmation and cleanup evidence).
 - DNS honeypot forward-query logs (`172.20.0.253`, `dns/docker-compose.yml`).
 - Encrypted secret files under `secrets/` and the age key (`secrets/.sops.yaml`).
 - The `API_KEY` infra secret (`lib/auth.py`).
@@ -66,14 +72,17 @@ layers** is the load-bearing fact.
 
 - Docker network membership enforcing project isolation (generated
   `upstream/{project}/docker-compose.yml`).
-- A live iptables DROP set of blacklisted C2 IPs and an in-memory validation set
-  of OpenSnitch-blocked IPs (`monitor/core.py`, `monitor/opensnitch.py`).
+- A live iptables DROP set of blacklisted C2 IPs in the monitor's own chain,
+  enforced in blocking mode, and an in-memory validation set of
+  OpenSnitch-blocked IPs (`monitor/core.py`, `monitor/iptables.py`,
+  `monitor/opensnitch.py`).
 - A compromise signal naming the connecting container when a hardcoded-IP
   connection is observed.
 
 **Governing code**
 
-- Egress block rule: `opensnitch/0-deny-arpa-53.json`.
+- Reverse-DNS deny rule: `opensnitch/0-deny-arpa-53.json`.
+- Egress LOG and DROP rules: `monitor/iptables.py`.
 - Block ingestion + correlation: `monitor/core.py`, `monitor/opensnitch.py`,
   entrypoint `bin/monitor.py`.
 - Segmentation: `bin/write_artifacts.py`, `lib/data.py`.
@@ -90,13 +99,12 @@ promise.
    per-edge and least-privilege. Lateral movement is the exception, not the
    default. (Network-segmentation Invariants 2–4.)
 
-2. **Fail-closed egress to hardcoded IPs.** A container connecting to a raw IP
-   that no container resolved via DNS triggers OpenSnitch's reverse-DNS lookup,
-   matches `0-deny-arpa-53` (process `=/usr/bin/dockerd`, dest port `53`, dest
-   host regexp `^(\d{1,3}\.){4}in-addr\.arpa$`), and the connection is **denied**.
-   DNS-resolved traffic matches by forward domain and is unaffected. The block is
-   the default action for direct-IP egress, so a *new*, unseen C2 IP is dropped
-   before the monitor has ever heard of it.
+2. **Hardcoded-IP egress is blocked after first detection.** A container's
+   first TCP connection to a raw IP that no container resolved via DNS
+   completes. The monitor sees it through the LOG rule, blacklists the IP and
+   flags the container; in blocking mode every later connection from any
+   container to that IP is dropped and still logged. DNS-resolved traffic is
+   unaffected. A *new*, unseen C2 IP therefore gets one connection out.
 
 3. **DNS-history is the trust oracle.** An outbound IP is trusted iff some
    container performed a forward DNS lookup for it (honeypot-logged); the monitor
@@ -122,31 +130,27 @@ promise.
 
 ```mermaid
 flowchart TD
-    A[Compromised container connects to hardcoded C2 IP] --> B[dockerd attempts reverse DNS:<br/>IP -> X.X.X.X.in-addr.arpa, dest port 53]
-    B --> C{OpenSnitch rule<br/>0-deny-arpa-53 matches?}
-    C -- yes, direct IP --> D[Connection DENIED<br/>row written to OpenSnitch DB rule=0-deny-arpa-53]
-    C -- no, legit forward DNS --> E[Allowed by forward-domain match]
-    D --> F[Monitor reads ARPA blocks<br/>extract_ip_from_arpa]
-    F --> G{IP has forward-DNS<br/>history in honeypot cache?}
-    G -- no --> H[Hardcoded IP: blacklist + iptables DROP + flag container]
-    G -- yes --> I[Treat as legit, log normally]
+    A[Compromised container connects to hardcoded C2 IP] --> B[DOCKER-USER sends bridge traffic<br/>to the monitor chain]
+    B --> C{IP blacklisted<br/>and blocking mode?}
+    C -- yes --> D[LOG then DROP:<br/>connection fails, attempt reported]
+    C -- no --> E[LOG: connection completes]
+    E --> F{IP has forward-DNS<br/>history in honeypot cache?}
+    F -- no --> G[Hardcoded IP: blacklist + flag container<br/>+ iptables DROP in blocking mode]
+    F -- yes --> H[Treat as legit, log normally]
 ```
 
 1. **Connect.** A compromised container opens an outbound TCP connection to a
    hardcoded C2 IP (skipping DNS to avoid the honeypot).
-2. **Reverse lookup.** dockerd performs a reverse-DNS lookup on that IP
-   (`X.X.X.X.in-addr.arpa`, dest port 53) as part of connection handling.
-3. **Block.** OpenSnitch matches `0-deny-arpa-53` and denies the lookup; because
-   the direct-IP path depends on that lookup, the C2 connection does not complete.
-   The deny is recorded in the OpenSnitch SQLite `connections` table with
-   `rule = '0-deny-arpa-53'` and `dst_host` = the in-addr.arpa name.
-4. **Correlate.** The monitor polls those blocks (`monitor/opensnitch.py`),
-   extracts the IP, and — via `check_direct_connections` /
-   `_handle_hardcoded_ip_detection` in `monitor/core.py` — checks the honeypot DNS
-   cache. An IP with **no** forward-DNS history is a hardcoded-IP connection.
-5. **Blacklist + attribute.** The monitor adds an iptables DROP for the IP and
-   surfaces the connecting container as compromised. Observed steady-state:
-   ~5–10 new IPs auto-blacklisted per day (`docs/security.md`).
+2. **Log.** `DOCKER-USER` sends traffic from every Docker bridge to the
+   monitor's chain, whose first rule logs each new outbound TCP connection as a
+   `[CONTAINER-TCP]` kernel line (`monitor/iptables.py`).
+3. **Correlate.** The monitor reads those lines and checks the destination
+   against the honeypot DNS cache (`check_direct_connections` /
+   `_handle_hardcoded_ip_detection` in `monitor/core.py`). An IP with **no**
+   forward-DNS history is a hardcoded-IP connection.
+4. **Blacklist + attribute.** The monitor blacklists the IP and surfaces the
+   connecting container as compromised. In blocking mode it also adds a DROP
+   rule below the LOG rule, so later attempts fail and are still reported.
 
 ### How a lateral-movement attempt is contained
 
@@ -165,11 +169,10 @@ complete.
   resolves to an IP, gains DNS history, and is treated as legitimate. The honeypot
   logs the domain, but blocking it is not automatic. (This is the deliberate
   trade-off in ADR 0002.)
-- **Egress block — depends on OpenSnitch's reverse-DNS-on-connect behavior.** If
-  OpenSnitch is not installed, or a future version stops performing reverse DNS on
-  direct-IP connections, the fail-closed property is lost; the monitor then falls
-  back to iptables/journalctl + honeypot correlation, which needs more validation
-  (`docs/security.md`).
+- **Egress block — detect-then-block, and only in blocking mode.** The first
+  connection to a new hardcoded IP completes before the monitor can blacklist it.
+  In report-only mode nothing is blocked at all, and while the monitor is down
+  nothing new is detected (existing DROP rules stay).
 - **Monitor — trust-on-first-DNS.** The DNS cache trusts an IP forever once any
   container resolves it (until monitor restart); malware that piggybacks on a
   domain a legitimate service already resolved would inherit that trust.
@@ -199,7 +202,8 @@ complete.
   temporary `deny-until-restart` rules that break ingress or remote access until
   cleared and can recur after reboot. A sender `proc` mode cannot identify at
   all, because it sends on an unconnected UDP socket, gets DNS to the host's
-  configured resolvers and is denied everything else. That rule set must follow
+  configured resolvers and tailscaled's port-mapping traffic to the LAN gateway,
+  and is denied everything else. That rule set must follow
   `/etc/resolv.conf`, or those senders lose name resolution. The host
   configuration posture that mitigates both lives in
   `project/itsup/spec/runtime-operations`.
@@ -217,3 +221,5 @@ complete.
 - [project/itsup/adr/0008-opensnitch-allows-dns-from-unidentified-senders](../adr/0008-opensnitch-allows-dns-from-unidentified-senders.md)
 - [project/itsup/spec/secrets-management](../spec/secrets-management.md)
 - [project/itsup/spec/api-surface](../spec/api-surface.md)
+- [project/itsup/adr/0009-opensnitch-allows-tailscale-port-mapping-and-logs-unidentified-denials](../adr/0009-opensnitch-allows-tailscale-port-mapping-and-logs-unidentified-denials.md)
+- [project/itsup/adr/0010-monitor-blocks-by-default-across-restarts](../adr/0010-monitor-blocks-by-default-across-restarts.md)

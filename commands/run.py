@@ -26,17 +26,17 @@ def run() -> None:
     1. DNS stack (creates proxynet network)
     2. Proxy stack (Traefik + dockerproxy)
     3. API server (Python process)
-    4. Container security monitor (report-only mode)
+    4. Container security monitor (blocking unless set to report-only)
 
     This is different from individual stack commands (dns up, proxy up)
     as it orchestrates the complete startup sequence including monitoring.
 
-    The monitor runs in report-only mode (detection without blocking).
-    For full protection, use: itsup monitor start
+    The monitor keeps the mode last set with `itsup monitor start`; with none
+    set it blocks. Switch with: itsup monitor start [--report-only]
 
     \b
     Examples:
-        itsup run    # Start everything including monitor (report-only)
+        itsup run    # Start everything including monitor
     """
     guard_schema_version()
     step("🚀 Running itsUP complete stack...")
@@ -86,15 +86,16 @@ def run() -> None:
         fail("  Failed to start API server")
         sys.exit(e.returncode)
 
-    # Step 4: Start container security monitor (report-only mode)
-    step("  🛡️  Starting container security monitor (report-only mode)...")
+    # Step 4: Start container security monitor in the operator's mode (default: blocking)
+    step("  🛡️  Starting container security monitor...")
     if not supervisor.supports(Unit.MONITOR):
         warn("  Container security monitor is supported on Linux only; skipping")
     else:
         try:
-            supervisor.write_monitor_flags(["--report-only"])
+            flags = supervisor.ensure_monitor_flags([])
             supervisor.restart(Unit.MONITOR)
-            ok("  Monitor started in report-only mode")
+            mode = "report-only" if "--report-only" in flags else "blocking"
+            ok(f"  Monitor started in {mode} mode")
         except subprocess.CalledProcessError as e:
             fail("  Failed to start monitor")
             sys.exit(e.returncode)

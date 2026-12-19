@@ -45,12 +45,16 @@ RECENT_CONNECTIONS_BUFFER_SIZE = 100  # Keep last 100 direct connections in memo
 
 # Network Configuration
 SERVER_PORTS = {8443}  # Traefik's listening port (inbound traffic indicator)
-DOCKER_NETWORK_CIDR = "172.0.0.0/8"  # Docker internal network range
+# Docker bridge interfaces: the default bridge and every user-defined network,
+# whatever address pool the Docker daemon assigned them
+CONTAINER_INTERFACES = ("docker0", "br-+")
+# Source range older versions matched on; only used to remove their rules
+LEGACY_DOCKER_NETWORK_CIDR = "172.0.0.0/8"
 
 # iptables Configuration
-IPTABLES_CHAIN = "DOCKER-USER"  # Chain where rules are inserted
+IPTABLES_CHAIN = "DOCKER-USER"  # Docker's hook chain; jumps to MONITOR_CHAIN per bridge interface
+MONITOR_CHAIN = "ITSUP-EGRESS"  # Monitor-owned chain: LOG rule first, then per-IP DROP rules
 IPTABLES_LOG_PREFIX = "[CONTAINER-TCP] "  # Prefix for kernel log entries
-IPTABLES_DROP_COMMENT = "BLOCKED-CONTAINER-IP"  # Comment for DROP rules
 
 # Private IP Ranges (RFC 1918 + link-local)
 # These IPs are excluded from threat detection

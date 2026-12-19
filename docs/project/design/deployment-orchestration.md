@@ -77,7 +77,7 @@ Validate gate → for each target in dependency order, `deploy_*` →
 
 `check_schema_version` → regenerate proxy artifacts → DNS `up -d` (creates
 `proxynet`) → proxy `up -d` → start the API daemon unit → start the monitor
-daemon unit in report-only mode, both through the host supervisor
+daemon unit in the operator's persisted mode (blocking by default), both through the host supervisor
 (`commands/run.py`). **Divergence:** `run` uses plain `docker compose up -d`,
 bypassing `smart_deploy`/rollout — boot is not zero-downtime (it is the
 cold-start path).

@@ -232,7 +232,7 @@ class ContainerMonitor:
             )
             container_ips = inspect.stdout.strip()
             if container_ips:
-                # Map ALL IPs from all networks (we monitor 172.0.0.0/8)
+                # Map ALL IPs from all networks (every Docker bridge is monitored)
                 for ip in container_ips.split():
                     if ip:  # Skip empty strings
                         self._container_ips[ip] = container_name
@@ -867,8 +867,8 @@ class ContainerMonitor:
         signal.signal(signal.SIGTERM, lambda s, f: self._cleanup_and_exit())
 
     def _setup_iptables(self) -> None:
-        """Setup iptables LOG rule for monitoring."""
-        self.iptables.ensure_log_rule_exists()
+        """Set up the monitor's iptables chain and LOG rule."""
+        self.iptables.ensure_monitor_chain()
 
     def _run_historical_analysis(self) -> None:
         """Run historical data collection and analysis."""
@@ -913,6 +913,19 @@ class ContainerMonitor:
         # A whitelist entry may predate this start (e.g. a curated IP shipped by an update)
         if not self.skip_sync:
             self.release_whitelisted(self.whitelist.get_all() | self.known_good.get_all())
+
+        # DROP rules do not survive a reboot: enforce the persisted blacklist
+        if not self.report_only:
+            blocked = self.blacklist.get_all()
+            for ip in blocked:
+                self.iptables.add_drop_rule(ip, log=False)
+            logger.info(f"🚫 Blocking mode: {len(blocked)} blacklisted IPs enforced in iptables")
+        else:
+            lifted = self.iptables.clear_drop_rules()
+            logger.info(
+                f"ℹ️  Report-only mode: detections are logged and blacklisted, nothing is blocked "
+                f"({lifted} DROP rules lifted)"
+            )
 
         # Load OpenSnitch blocks for cross-reference if enabled
         if self.use_opensnitch:

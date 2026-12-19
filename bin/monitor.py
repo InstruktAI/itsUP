@@ -58,8 +58,8 @@ def cleanup_blacklist() -> None:
     """
     print("🧹 Cleanup mode: Analyzing blacklist for false positives...")
 
-    # Reuse the monitor's IP helpers; skip_sync keeps construction free of file
-    # side effects, so the blacklist is loaded explicitly
+    # Reuse the monitor's IP helpers; skip_sync skips loading the DNS registry
+    # and the blacklist, so the blacklist is loaded explicitly
     monitor = ContainerMonitor(skip_sync=True, report_only=True, use_opensnitch=False)
     monitor.blacklist.load()
     blacklisted = monitor.blacklist.get_all()
