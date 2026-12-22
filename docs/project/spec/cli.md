@@ -104,17 +104,24 @@ in `project/itsup/spec/secrets-management`.
   is invalid. (`commands/apply.py:45`)
 - `itsup apply` (no argument) deploys **sequentially in topological order**
   (`list_projects_topo()`), prefixed by `dns` then `proxy` — it is **not**
-  parallel. It collects failures and exits 1 if any target failed, after
-  attempting all of them. (`commands/apply.py:90`)
+  parallel. It collects failures, attempts every target, repeats each failed
+  target's failure summary at the end of stderr so downstream failure alerting
+  retains the failing service, image, and redacted cause even after noisy
+  subsequent targets, and exits 1 if any target failed. (`commands/apply.py`)
+- Image pulls follow `project/itsup/design/deployment-orchestration`: locally
+  built and declared local-only services skip remote pulls, while a failed
+  registry-backed pull fails that target naming the service, unexpanded image,
+  and redacted cause after remaining services and targets have had their turn.
 - Change detection compares the **live** `docker compose config --hash <service>`
   against the running container's `com.docker.compose.config-hash` label — there
-  is **no stored hash file**. Per stateless service, rollout is skipped when the
-  hash matches, when the service was not running before (first-time deploy gets a
-  plain `up -d`, no rollout), or when it is not the `--service` filter target. A
-  failed individual rollout is logged and recorded while remaining stateless
-  services still get their turn; after the loop finishes, any failed rollout
-  raises so the target deploy fails naming the failed service(s) and `itsup
-  apply` exits 1 after attempting all remaining targets.
+  is **no stored hash file**. Per eligible stateless service, rollout is
+  skipped when the hash matches, when the service was not running before
+  (first-time deploy gets a plain `up -d`, no rollout), or when it is not the
+  `--service` filter target. A failed individual rollout is logged and recorded
+  while remaining eligible stateless services still get their turn; after the
+  loop finishes, any pull or rollout failure raises so the target deploy fails
+  naming the failed service(s) and `itsup apply` exits 1 after attempting all
+  remaining targets.
 
 
 ### Host-identity gate (runtime-mutating commands are host-only)

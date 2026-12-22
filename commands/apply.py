@@ -17,6 +17,13 @@ from lib.data import list_projects, list_projects_topo, validate_all
 from lib.deploy import deploy_dns_stack, deploy_proxy_stack, deploy_upstream_project
 
 
+def _report_failed_targets(failed: list[tuple[str, str]]) -> None:
+    """Emit a compact failure summary at the end of stderr for operators and alerting."""
+    fail(f"Failed: {', '.join(target for target, _ in failed)}")
+    for target, error_msg in failed:
+        fail(f"  {target}: {error_msg}")
+
+
 @click.command()
 @click.argument("project", required=False, shell_complete=complete_stack_or_project)
 def apply(project: str | None) -> None:
@@ -90,7 +97,7 @@ def apply(project: str | None) -> None:
 
         # Deploy ALL targets sequentially (dns, proxy, and all projects)
         all_targets = ["dns", "proxy"] + list_projects_topo()
-        failed = []
+        failed: list[tuple[str, str]] = []
 
         for target in all_targets:
             target, success, error_msg = _deploy_single(target)
@@ -98,10 +105,10 @@ def apply(project: str | None) -> None:
                 ok(f"  {target}")
             else:
                 fail(f"  {target} failed: {error_msg}")
-                failed.append(target)
+                failed.append((target, error_msg))
 
         if failed:
-            fail(f"Failed: {', '.join(failed)}")
+            _report_failed_targets(failed)
             sys.exit(1)
 
         ok("Apply complete")

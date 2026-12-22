@@ -8,6 +8,8 @@ binding_reservations:
   UC-OFA11: alert-on-failed-deployments
   UC-OFA12: alert-command-secret-env-and-diagnostics
   UC-OFA13: alert-command-secret-env-and-diagnostics
+  UC-OFA14: alert-on-failed-image-pulls
+  UC-OFA15: alert-on-failed-image-pulls
 ---
 
 # Failure Alerting — Spec
@@ -27,9 +29,10 @@ asserting the age of the last successful nightly apply.
 
 Supervisor `OnFailure=` hooks and the apply deadman are Linux/systemd
 capabilities; background deployment failures triggered through the management
-API (reconciles and image updates), failed zero-downtime rollouts surfaced
-through apply, host runtime status checks of the alert route, and explicit
-operator test alerts all use the same single instance-wide `alert.command`.
+API (reconciles and image updates), failed registry image pulls and failed
+zero-downtime rollouts surfaced through apply, host runtime status checks of
+the alert route, and explicit operator test alerts all use the same single
+instance-wide `alert.command`.
 Alerting failures never abort a deployment. The configuration surface and the
 alert command contract are specified in `project/itsup/spec/itsup-config`; the
 operations it covers are listed in `project/itsup/spec/runtime-operations`.
@@ -154,6 +157,25 @@ When the alert command fails and emits error output containing a resolved secret
 Then the composer records and surfaces a bounded failure diagnostic
 And no resolved secret value appears in logs, journal output, host runtime status, or the alert state record
 And the alert failure does not abort deployment work
+```
+
+### UC-OFA14: A failed registry image pull fails the apply after remaining services and targets run
+
+```gherkin
+Given an apply deploys a stack with a registry-backed service whose image pull fails alongside independent services
+When the apply completes its pass
+Then every independent service and remaining target still gets its update attempt
+And any pull-failed service with a usable local image still starts and updates while an unstartable service without one is withheld
+And the apply ends as failed naming the failing service, image, and redacted cause
+```
+
+### UC-OFA15: Locally built services keep deploying without failing image pulls
+
+```gherkin
+Given a project defines a locally built service or declares a pre-built local-only service with a non-pulling policy
+When an apply deploys that project
+Then its locally built image is not failed for having no remote registry image
+And the project deploys cleanly
 ```
 
 ## Canonical fields

@@ -15,7 +15,7 @@ A project lives in `projects/{project}/` and is described by two files:
   injects networks/labels/DNS at generation time. The
   author writes only the service definitions: ingress, Traefik labels, networks,
   and DNS are declared in `itsup-project.yml` and injected downstream, never
-  hand-written here. Two authoring constraints the raw-mapping load does **not**
+  hand-written here. Three authoring constraints the raw-mapping load does **not**
   enforce but the platform depends on:
   - **Persist with bind mounts, never named volumes.** The nightly backup tars
     only bind-mounted state under `upstream/`
@@ -25,6 +25,10 @@ A project lives in `projects/{project}/` and is described by two files:
     (`scale-up → health-check → kill-old`,
     `project/itsup/design/deployment-orchestration`) and `depends_on: service_healthy`
     gating relies on it.
+  - **Declare pre-built local-only images with `pull_policy: never`.** An
+    `image:`-only service without a local-only pull policy is treated as
+    registry-backed during `itsup apply`; full pull-classification rules live
+    in `project/itsup/design/deployment-orchestration`.
 - **`itsup-project.yml`** (legacy name `ingress.yml`, deprecated — see
   `project/itsup/design/network-segmentation`) — the itsUP routing + segmentation
   contract, parsed into the `TraefikConfig` model (`lib/data.py:199`).
