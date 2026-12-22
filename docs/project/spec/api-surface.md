@@ -120,11 +120,22 @@ API-key endpoints.
 
 ### Self-update (`project == "itsUP"`)
 
+<!-- planned-change:alert-on-failed-deployments -->
 `GET /update-upstream/itsUP` triggers `_handle_itsup_update` (`:39-66`): in
 `PYTHON_ENV=production` it **`git fetch origin main` + `git reset --hard
 origin/main`** (destructive — discards local changes to the itsUP checkout),
 then redeploys DNS + proxy stacks (`smart_deploy`) and `.venv/bin/itsup apply` (all
 projects), then restarts the API. This is the unattended self-update path.
+<!-- change:alert-on-failed-deployments -->
+`GET /update-upstream/itsUP` triggers `_handle_itsup_update`: in
+`PYTHON_ENV=production` it **`git fetch origin main` + `git reset --hard
+origin/main`** (destructive — discards local changes to the itsUP checkout),
+syncs dependencies, runs `.venv/bin/itsup apply` (which deploys DNS, proxy, and
+all upstream projects sequentially, collecting failures so every target gets its
+turn), and then restarts the API. A deployment or genuine restart failure alerts
+once through `alert.command`, while the expected `SIGTERM` during the API's own
+restart produces no alert. This is the unattended self-update path.
+<!-- /planned-change:alert-on-failed-deployments -->
 
 After the dependency sync — on Linux only, where the container host runs — the
 self-update **detects** whether the delivery left the host's installed systemd

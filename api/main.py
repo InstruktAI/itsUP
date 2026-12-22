@@ -29,7 +29,6 @@ from lib.alerting import (
 )
 from lib.auth import verify_apikey
 from lib.data import list_projects
-from lib.deploy import deploy_dns_stack, deploy_proxy_stack
 from lib.log_setup import configure_daemon_logging
 from lib.paths import root
 from lib.reconcile import reconcile
@@ -226,15 +225,9 @@ def _handle_itsup_update() -> None:
 
             _check_and_alert_unit_drift(env)
 
-        # Deploy infrastructure stacks with smart rollout
-        logger.info("Deploying DNS stack...")
-        deploy_dns_stack()
-
-        logger.info("Deploying proxy stack (regenerates artifacts + zero-downtime rollout)...")
-        deploy_proxy_stack()
-
-        # Apply all upstream project changes
-        logger.info("Deploying all upstream projects...")
+        # Apply all stacks and upstream projects (dns, proxy, then projects in
+        # topological order, collecting failures so every target gets its turn).
+        logger.info("Deploying all stacks and upstream projects...")
         _run_itsup_apply(env)
     except Exception as e:
         detail = _failure_detail(e)
