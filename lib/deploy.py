@@ -277,6 +277,21 @@ def _format_deploy_failures(
     return "; ".join(parts)
 
 
+def _image_present_locally(image: str | None) -> bool:
+    """Return True when ``image`` is already available in the local Docker image store."""
+    if not image:
+        return False
+    try:
+        result = subprocess.run(
+            ["docker", "image", "inspect", image],
+            capture_output=True,
+            check=False,
+        )
+    except OSError:
+        return False
+    return result.returncode == 0
+
+
 def _select_eligible_services(
     compose_dir: str,
     target_services: list[str],
@@ -284,22 +299,34 @@ def _select_eligible_services(
     failed_pull_set: set[str],
     service_filter: Optional[str],
 ) -> tuple[list[str], dict[str, list[str]]]:
-    """Partition ``target_services`` into deploy-eligible services and blocked dependents."""
+    """Partition ``target_services`` into start-eligible services and blocked dependents.
+
+    A pull-failed service whose image is already present locally (unless
+    ``pull_policy: always``) stays start-eligible so reboots and config rollouts
+    keep it running on its local image while the deploy still fails and alerts.
+    Only unstartable services (no local image or ``pull_policy: always``) and
+    their transitive dependents are withheld so independent services still run.
+    """
     if not failed_pull_set:
+        return target_services, {}
+    unstartable = {
+        svc
+        for svc in failed_pull_set
+        if all_specs[svc].pull_policy == ALWAYS_PULL_POLICY or not _image_present_locally(all_specs[svc].image)
+    }
+    if not unstartable:
         return target_services, {}
     if service_filter:
         return [], {}
-    deferred_dependents = _find_blocked_dependents(target_services, all_specs, failed_pull_set)
+    deferred_dependents = _find_blocked_dependents(target_services, all_specs, unstartable)
     for dep_svc, blockers in deferred_dependents.items():
         logger.warning(
-            "Deferring %s in %s because required image pull failed for %s",
+            "Deferring %s in %s because unstartable service pull failed for %s",
             dep_svc,
             compose_dir,
             ", ".join(blockers),
         )
-    eligible_services = [
-        svc for svc in target_services if svc not in failed_pull_set and svc not in deferred_dependents
-    ]
+    eligible_services = [svc for svc in target_services if svc not in unstartable and svc not in deferred_dependents]
     return eligible_services, deferred_dependents
 
 
@@ -311,6 +338,7 @@ def _start_and_rollout_eligible(
     stateless_targets: list[str],
     has_stateless_config: bool,
     has_pull_failures: bool,
+    has_excluded_services: bool,
     service_filter: Optional[str],
     force_rollout: set[str],
     env: Optional[Dict[str, str]],
@@ -327,7 +355,7 @@ def _start_and_rollout_eligible(
             return str(exc), None, []
 
     up_cmd = ["docker", "compose", "-f", str(compose_path), "up", "-d"]
-    if has_pull_failures:
+    if has_excluded_services:
         up_cmd.extend(eligible_services)
     elif service_filter:
         up_cmd.append(service_filter)
@@ -544,8 +572,9 @@ def smart_deploy(  # pylint: disable=too-many-positional-arguments  # Public dep
     Process:
     1. Resolve Compose services and pull registry-backed images individually
        (skipping locally built/local-only services)
-    2. Deploy eligible services with docker compose up -d (excluding failed
-       pulls and their transitive dependents)
+    2. Deploy eligible services with docker compose up -d (keeping pull-failed
+       services that already have a usable local image running/updated, while
+       excluding only unstartable services and their transitive dependents)
     3. For each eligible stateless service:
        - Check if config changed (hash comparison)
        - If changed: perform zero-downtime rollout
@@ -610,6 +639,7 @@ def smart_deploy(  # pylint: disable=too-many-positional-arguments  # Public dep
             stateless_targets=[svc for svc in stateless_services if svc in set(eligible_services)],
             has_stateless_config=bool(stateless_services),
             has_pull_failures=bool(failed_pulls),
+            has_excluded_services=len(eligible_services) < len(target_services),
             service_filter=service_filter,
             force_rollout=force_rollout,
             env=env,
