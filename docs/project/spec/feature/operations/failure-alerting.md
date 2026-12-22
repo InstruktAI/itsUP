@@ -134,6 +134,28 @@ Then the configured command runs once with a test alert body
 And a successful test alert clears a previously failed alert status
 ```
 
+<!-- planned:alert-command-secret-env-and-diagnostics -->
+### UC-OFA12: An alert command receives referenced secrets through declared environment variables instead of process arguments
+
+```gherkin
+Given an operator configures an alert command with declared environment variables referencing infrastructure secrets
+When an alert is dispatched
+Then the command receives those declared environment variables with their resolved secret values
+And no resolved secret value appears in the command's process arguments
+And unreferenced infrastructure secrets are not injected into the command's environment
+```
+
+### UC-OFA13: A failed alert command surfaces bounded failure diagnostics without exposing resolved secrets
+
+```gherkin
+Given an alert command is configured with referenced infrastructure secrets
+When the alert command fails and emits error output containing a resolved secret value
+Then the composer records and surfaces a bounded failure diagnostic
+And no resolved secret value appears in logs, journal output, host runtime status, or the alert state record
+And the alert failure does not abort deployment work
+```
+<!-- /planned:alert-command-secret-env-and-diagnostics -->
+
 ## Canonical fields
 
 This spec pins the acceptance scenarios only. The `alert` configuration key, its

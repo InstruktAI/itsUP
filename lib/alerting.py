@@ -19,6 +19,7 @@ from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote, quote_plus
 
 from instrukt_ai_logging import get_logger
 
@@ -31,6 +32,9 @@ JOURNAL_LINES = 20
 JOURNAL_TIMEOUT_SECONDS = 10
 DISPATCH_TIMEOUT_SECONDS = 30
 DEPLOY_DETAIL_MAX_LINES = 20
+ALERT_DIAGNOSTIC_MAX_CHARS = 300
+ALERT_DIAGNOSTIC_HEAD_CHARS = 120
+ALERT_UNIT_ENV_VAR = "ITSUP_ALERT_UNIT"
 
 DEADMAN_WINDOW_SECONDS = 26 * 60 * 60  # 03:00 cadence plus two hours slack
 APPLY_STAMP_FILENAME = "apply-success"
@@ -59,6 +63,9 @@ DEFAULT_STATE_DIRECTORY = Path("/var/lib/itsup")
 DEFAULT_RUNTIME_DIRECTORY = Path("/run/itsup")
 
 _PLACEHOLDER_RE = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_ENV_NAME_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+_ANSI_ESCAPE_RE = re.compile(r"\x1b(?:\[[0-?]*[ -/]*[@-~]|\][^\x07\x1b]*(?:\x07|\x1b\\))")
+_CONTROL_CHAR_RE = re.compile(r"[\x00-\x1f\x7f]")
 
 
 class AlertConfigError(Exception):
@@ -101,6 +108,23 @@ class AlertHealth:
 
     status: AlertHealthStatus
     detail: str
+
+
+@dataclass(frozen=True)
+class _AlertCommandConfig:
+    """Validated pre-resolution `alert.command` and `alert.env` templates."""
+
+    argv_template: list[str]
+    env_template: dict[str, str]
+
+
+@dataclass(frozen=True)
+class _ResolvedAlertInvocation:
+    """Resolved subprocess argv, declared env overlay, and secret values to redact."""
+
+    argv: list[str]
+    env: dict[str, str]
+    resolved_secrets: tuple[str, ...]
 
 
 def send_alert(unit: str) -> AlertOutcome:
@@ -180,19 +204,19 @@ def send_test_alert() -> AlertOutcome:
     """
     config = load_itsup_config()
     try:
-        argv_template = _resolve_command_template(config)
+        alert_config = _resolve_alert_config(config)
     except AlertConfigError as exc:
         _record_alert_attempt(AlertStatus.FAILED, unit_identity=TEST_UNIT_IDENTITY, detail=str(exc))
         raise
 
-    if argv_template is None:
+    if alert_config is None:
         return AlertOutcome(
             status=AlertStatus.FAILED,
             detail="alert.command is not configured; cannot send test alert",
         )
 
     secrets = load_secrets(None)
-    return _dispatch(argv_template, secrets, unit_identity=TEST_UNIT_IDENTITY, body=TEST_ALERT_BODY)
+    return _dispatch(alert_config, secrets, unit_identity=TEST_UNIT_IDENTITY, body=TEST_ALERT_BODY)
 
 
 def notify_deploy_failure(operation: str, detail: str, *, unit_identity: str) -> None:
@@ -210,16 +234,16 @@ def notify_deploy_failure(operation: str, detail: str, *, unit_identity: str) ->
 
 
 def check_alert_health() -> AlertHealth:
-    """Evaluate `alert.command` runnability and the last alert attempt outcome.
+    """Evaluate `alert.command` and `alert.env` readiness and the last attempt outcome.
 
     Never emits a resolved secret value in its diagnostic text.
     """
     try:
-        argv_template = _resolve_command_template(load_itsup_config())
+        alert_config = _resolve_alert_config(load_itsup_config())
     except AlertConfigError as exc:
         return AlertHealth(status=AlertHealthStatus.FAILED, detail=str(exc))
 
-    if argv_template is None:
+    if alert_config is None:
         return AlertHealth(
             status=AlertHealthStatus.UNCONFIGURED,
             detail="alert.command is not configured; failure alerts will be suppressed",
@@ -227,12 +251,12 @@ def check_alert_health() -> AlertHealth:
 
     secrets = load_secrets(None)
     try:
-        argv = [_resolve_token(token, secrets) for token in argv_template]
+        invocation = _resolve_alert_invocation(alert_config, secrets)
     except AlertConfigError as exc:
         return AlertHealth(status=AlertHealthStatus.FAILED, detail=str(exc))
 
-    display_exe = argv_template[0]
-    if not _command_is_runnable(argv[0]):
+    display_exe = alert_config.argv_template[0]
+    if not _command_is_runnable(invocation.argv[0]):
         return AlertHealth(
             status=AlertHealthStatus.FAILED,
             detail=f"alert.command executable cannot run ({display_exe})",
@@ -278,27 +302,26 @@ def _resolve_and_dispatch(
     suppressed_detail: str,
 ) -> AlertOutcome:
     try:
-        argv_template = _resolve_command_template(config)
+        alert_config = _resolve_alert_config(config)
     except AlertConfigError as exc:
         _record_alert_attempt(AlertStatus.FAILED, unit_identity=unit_identity, detail=str(exc))
         raise
 
-    if argv_template is None:
+    if alert_config is None:
         return AlertOutcome(status=AlertStatus.SUPPRESSED, detail=suppressed_detail)
 
     secrets = load_secrets(None)
     body = body_factory()
-    return _dispatch(argv_template, secrets, unit_identity=unit_identity, body=body)
+    return _dispatch(alert_config, secrets, unit_identity=unit_identity, body=body)
 
 
-def _resolve_command_template(config: dict[str, Any]) -> list[str] | None:
-    """Extract and boundary-validate `alert.command`, pre-placeholder-resolution.
+def _resolve_alert_config(config: dict[str, Any]) -> _AlertCommandConfig | None:
+    """Extract and boundary-validate `alert.command` and `alert.env`, pre-resolution.
 
     Returns None only when the `alert` key or `alert.command` value is
     genuinely absent (missing or null) — a clean no-op. A malformed present
-    value (a non-mapping `alert`, a non-string `command`, unparsable shell
-    syntax, or an empty argument vector) raises `AlertConfigError` naming the
-    offending key rather than being silently treated as unset.
+    value raises `AlertConfigError` naming the offending key rather than being
+    silently treated as unset.
     """
     alert_config = config.get("alert")
     if alert_config is None:
@@ -321,20 +344,134 @@ def _resolve_command_template(config: dict[str, Any]) -> list[str] | None:
     if not argv_template:
         raise AlertConfigError("alert.command splits to an empty argument vector")
 
-    return argv_template
+    env_template = _resolve_env_template(alert_config.get("env"))
+    return _AlertCommandConfig(argv_template=argv_template, env_template=env_template)
 
 
-def _resolve_token(token: str, secrets: dict[str, str]) -> str:
-    """Substitute `${VAR}` placeholders within one already-split argument."""
+def _resolve_env_template(raw_env: Any) -> dict[str, str]:
+    """Validate optional `alert.env` mapping before placeholder resolution."""
+    if raw_env is None:
+        return {}
+    if not isinstance(raw_env, dict):
+        raise AlertConfigError(f"alert.env must be a mapping, got {type(raw_env).__name__}")
+
+    env_template: dict[str, str] = {}
+    for key, value in raw_env.items():
+        if not isinstance(key, str):
+            raise AlertConfigError(f"alert.env keys must be strings, got {type(key).__name__}")
+        if not _ENV_NAME_RE.fullmatch(key):
+            raise AlertConfigError(f"alert.env contains invalid variable name {key!r}")
+        if key == ALERT_UNIT_ENV_VAR:
+            raise AlertConfigError(f"alert.env cannot override reserved variable {ALERT_UNIT_ENV_VAR}")
+        if not isinstance(value, str):
+            raise AlertConfigError(f"alert.env.{key} must be a string, got {type(value).__name__}")
+        env_template[key] = value
+    return env_template
+
+
+def _resolve_alert_invocation(
+    alert_config: _AlertCommandConfig,
+    secrets: dict[str, str],
+) -> _ResolvedAlertInvocation:
+    """Resolve `${VAR}` placeholders in `alert.command` and `alert.env` fail-closed."""
+    resolved_secrets: list[str] = []
+    argv = [
+        _resolve_token(token, secrets, field_name="alert.command", resolved_secrets=resolved_secrets)
+        for token in alert_config.argv_template
+    ]
+    env = {
+        key: _resolve_token(value, secrets, field_name=f"alert.env.{key}", resolved_secrets=resolved_secrets)
+        for key, value in alert_config.env_template.items()
+    }
+    return _ResolvedAlertInvocation(argv=argv, env=env, resolved_secrets=tuple(resolved_secrets))
+
+
+def _resolve_token(
+    token: str,
+    secrets: dict[str, str],
+    *,
+    field_name: str,
+    resolved_secrets: list[str],
+) -> str:
+    """Substitute `${VAR}` placeholders within one template value and record secrets."""
 
     def _replace(match: "re.Match[str]") -> str:
         name = match.group(1)
         value = secrets.get(name)
         if not value:
-            raise AlertConfigError(f"alert.command references unresolved placeholder ${{{name}}}")
+            raise AlertConfigError(f"{field_name} references unresolved placeholder ${{{name}}}")
+        resolved_secrets.append(value)
         return value
 
     return _PLACEHOLDER_RE.sub(_replace, token)
+
+
+def _normalize_single_line(text: str) -> str:
+    """Strip ANSI escapes and collapse control characters/whitespace to one line."""
+    without_ansi = _ANSI_ESCAPE_RE.sub("", text)
+    return " ".join(_CONTROL_CHAR_RE.sub(" ", without_ansi).split())
+
+
+def _redaction_candidates(resolved_secrets: tuple[str, ...]) -> list[str]:
+    """Build deduplicated longest-first secret forms for single-pass redaction."""
+    candidates: set[str] = set()
+    for secret in resolved_secrets:
+        if not secret:
+            continue
+        normalized = _normalize_single_line(secret)
+        if normalized:
+            candidates.add(normalized)
+        if "\n" in secret or "\r" in secret:
+            for line in secret.splitlines():
+                line_norm = _normalize_single_line(line)
+                if line_norm:
+                    candidates.add(line_norm)
+        for encoded in (quote(secret, safe=""), quote(secret), quote_plus(secret)):
+            if encoded:
+                candidates.add(encoded)
+        stripped = secret.strip()
+        if stripped and stripped != secret:
+            for encoded in (quote(stripped, safe=""), quote(stripped), quote_plus(stripped)):
+                if encoded:
+                    candidates.add(encoded)
+    return sorted(candidates, key=len, reverse=True)
+
+
+def _sanitize_diagnostic(text: str, resolved_secrets: tuple[str, ...]) -> str:
+    """Redact all resolved secrets on the full text before bounding length."""
+    cleaned = _normalize_single_line(text)
+    if not cleaned:
+        return ""
+
+    candidates = _redaction_candidates(resolved_secrets)
+    if candidates:
+        pattern = re.compile("|".join(re.escape(candidate) for candidate in candidates))
+        cleaned = pattern.sub("[REDACTED]", cleaned)
+
+    if len(cleaned) <= ALERT_DIAGNOSTIC_MAX_CHARS:
+        return cleaned
+
+    ellipsis = " ... "
+    tail_chars = ALERT_DIAGNOSTIC_MAX_CHARS - ALERT_DIAGNOSTIC_HEAD_CHARS - len(ellipsis)
+    return f"{cleaned[:ALERT_DIAGNOSTIC_HEAD_CHARS].rstrip()}{ellipsis}{cleaned[-tail_chars:].lstrip()}"
+
+
+def _coerce_subprocess_text(value: str | bytes | None) -> str:
+    if value is None:
+        return ""
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return value
+
+
+def _format_failure_diagnostic(
+    stderr: str | bytes | None,
+    stdout: str | bytes | None,
+    resolved_secrets: tuple[str, ...],
+) -> str:
+    primary = _coerce_subprocess_text(stderr)
+    raw = primary if primary.strip() else _coerce_subprocess_text(stdout)
+    return _sanitize_diagnostic(raw, resolved_secrets)
 
 
 def _command_is_runnable(executable: str) -> bool:
@@ -409,26 +546,41 @@ def _read_last_alert_state(state_path: Path) -> tuple[str, str, str, str] | None
     return status, timestamp, unit, detail
 
 
-def _dispatch(argv_template: list[str], secrets: dict[str, str], *, unit_identity: str, body: str) -> AlertOutcome:
+def _record_failure(unit_identity: str, base: str, diagnostic: str) -> AlertOutcome:
+    detail = f"{base}: {diagnostic}" if diagnostic else base
+    outcome = AlertOutcome(status=AlertStatus.FAILED, detail=detail)
+    _record_alert_attempt(AlertStatus.FAILED, unit_identity=unit_identity, detail=outcome.detail)
+    return outcome
+
+
+def _dispatch(
+    alert_config: _AlertCommandConfig,
+    secrets: dict[str, str],
+    *,
+    unit_identity: str,
+    body: str,
+) -> AlertOutcome:
     """Resolve placeholders and run the operator's command, body on stdin.
 
-    Never reports a resolved value, in any argument position — only the
-    `alert.command` key's pre-resolution executable token and the exit code.
+    Never reports a resolved secret value in any diagnostic — only the
+    pre-resolution executable token, exit/timeout/OS status, and bounded
+    secret-redacted diagnostic detail.
     """
     try:
-        argv = [_resolve_token(token, secrets) for token in argv_template]
+        invocation = _resolve_alert_invocation(alert_config, secrets)
     except AlertConfigError as exc:
         _record_alert_attempt(AlertStatus.FAILED, unit_identity=unit_identity, detail=str(exc))
         raise
 
-    env = {**os.environ, "ITSUP_ALERT_UNIT": unit_identity}
+    env = {**os.environ, **invocation.env, ALERT_UNIT_ENV_VAR: unit_identity}
+    display_exe = alert_config.argv_template[0]
 
     try:
         # The operator's configured transport is an arbitrary external
         # executable named only in projects/itsup.yml; there is no Python-
         # native alternative to running it.
         result = subprocess.run(
-            argv,
+            invocation.argv,
             input=body,
             capture_output=True,
             text=True,
@@ -437,21 +589,24 @@ def _dispatch(argv_template: list[str], secrets: dict[str, str], *, unit_identit
             check=False,
             timeout=DISPATCH_TIMEOUT_SECONDS,
         )
-    except (OSError, subprocess.TimeoutExpired):
-        outcome = AlertOutcome(
-            status=AlertStatus.FAILED,
-            detail=f"alert.command ({argv_template[0]}) failed to execute",
+    except subprocess.TimeoutExpired as exc:
+        diagnostic = _format_failure_diagnostic(exc.stderr, exc.stdout, invocation.resolved_secrets)
+        return _record_failure(
+            unit_identity,
+            f"alert.command ({display_exe}) timed out after {DISPATCH_TIMEOUT_SECONDS}s",
+            diagnostic,
         )
-        _record_alert_attempt(AlertStatus.FAILED, unit_identity=unit_identity, detail=outcome.detail)
-        return outcome
+    except OSError as exc:
+        diagnostic = _sanitize_diagnostic(exc.strerror or "", invocation.resolved_secrets)
+        return _record_failure(unit_identity, f"alert.command ({display_exe}) failed to execute", diagnostic)
 
     if result.returncode != 0:
-        outcome = AlertOutcome(
-            status=AlertStatus.FAILED,
-            detail=f"alert.command ({argv_template[0]}) exited with status {result.returncode}",
+        diagnostic = _format_failure_diagnostic(result.stderr, result.stdout, invocation.resolved_secrets)
+        return _record_failure(
+            unit_identity,
+            f"alert.command ({display_exe}) exited with status {result.returncode}",
+            diagnostic,
         )
-        _record_alert_attempt(AlertStatus.FAILED, unit_identity=unit_identity, detail=outcome.detail)
-        return outcome
 
     outcome = AlertOutcome(status=AlertStatus.SENT, detail=f"alert dispatched for {unit_identity}")
     _record_alert_attempt(AlertStatus.SENT, unit_identity=unit_identity, detail=outcome.detail)

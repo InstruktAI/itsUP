@@ -82,13 +82,22 @@ values from `/run/secrets/*` files (`tpl/docker-compose.yml.j2:51-55,107-113`;
 template. itsUP composes the alert and hands it to that command; nothing in this
 repository knows or names a transport.
 
+<!-- planned-change:alert-command-secret-env-and-diagnostics -->
 | Key | Type | Required | Meaning |
 |-----|------|----------|---------|
 | `alert` | map | no | Ops failure-alerting settings. |
 | `alert.command` | str | no (default: unset) | Command template run for each composed alert. Unset — key, map, or file absent — is a valid configuration: no command runs, the suppressed alert is recorded in the journal, and the composer exits successfully. |
+<!-- change:alert-command-secret-env-and-diagnostics -->
+| Key | Type | Required | Meaning |
+|-----|------|----------|---------|
+| `alert` | map | no | Ops failure-alerting settings. |
+| `alert.command` | str | no (default: unset) | Command template run for each composed alert. Unset — key, map, or file absent — is a valid configuration: no command runs, the suppressed alert is recorded in the journal, and the composer exits successfully. |
+| `alert.env` | map[str, str] | no | Explicit environment variables injected into the alert command process. Keys must be valid environment variable names and may not override `ITSUP_ALERT_UNIT`; values are strings whose `${VAR}` placeholders resolve from infrastructure secrets (`secrets/itsup.{enc.txt\|txt}`). |
+<!-- /planned-change:alert-command-secret-env-and-diagnostics -->
 
 Contract of the template:
 
+<!-- planned-change:alert-command-secret-env-and-diagnostics -->
 - **It is argv, not a shell line.** The template is split into arguments once,
   before any placeholder resolves, and executed without a shell. A `${VAR}`
   placeholder resolves inside the argument that carries it, so a value holding
@@ -113,6 +122,47 @@ Contract of the template:
   interpolated into an argument. The failed unit's identity is additionally
   available to the command as `ITSUP_ALERT_UNIT` in its environment.
 - **Secret values never enter an alert body** — names at most.
+<!-- change:alert-command-secret-env-and-diagnostics -->
+- **It is argv, not a shell line.** The template is split into arguments once,
+  before any placeholder resolves, and executed without a shell. A `${VAR}`
+  placeholder resolves inside the argument that carries it, so a value holding
+  whitespace or shell metacharacters stays one argument and can never introduce
+  another argument or command.
+- **Pass credentials through `alert.env`, not `alert.command` arguments.**
+  `${VAR}` placeholders in both `alert.env` and `alert.command` resolve from
+  the itsUP infrastructure secrets (`secrets/itsup.{enc.txt|txt}`, loaded
+  per-context — see `project/itsup/spec/secrets-management`). Declaring
+  credentials in `alert.env` delivers them solely in the child process
+  environment so secret values never appear in process arguments visible in the
+  process list, while injecting only explicitly declared variables rather than
+  every infrastructure secret. `${VAR}` in `alert.command` continues to resolve
+  inside its argument token for non-secret values and existing configurations.
+- **A malformed or unresolvable configuration fails at the boundary, before any
+  child process starts.** `alert.command` is valid only when it is a non-empty
+  string that splits to a non-empty argument vector; `alert.env`, when present,
+  must be a mapping of valid environment variable names (excluding the reserved
+  `ITSUP_ALERT_UNIT`) to string values; and every `${VAR}` named in
+  `alert.command` or `alert.env` must resolve to a non-empty secret. Both alert
+  dispatch and `make status` enforce this boundary fail-closed with a
+  diagnostic naming the offending key or placeholder — never silently
+  substituting an empty value and never emitting a resolved secret.
+  This is the one place `${VAR}` does **not** follow itsUP's compose-passthrough
+  behaviour, because the resolved value is executed rather than passed to a
+  container: an empty substitution there would run a different command than the
+  operator configured.
+- **The alert body arrives on the command's standard input**; it is never
+  interpolated into an argument. The failed unit's identity is additionally
+  available to the command as `ITSUP_ALERT_UNIT` in its environment.
+- **Failed runs surface bounded, secret-safe diagnostics.** When `alert.command`
+  fails to execute, times out, or exits non-zero, itsUP captures bounded
+  single-line diagnostic detail from the failure (preferring standard error,
+  falling back to standard output when standard error is blank, and using only
+  the OS error description on spawn failure) and surfaces it in logs, journal
+  output, `.itsup-alert-state.json`, and `make status`. Every resolved secret
+  value (and its URL-encoded forms) is redacted across the full captured output
+  before truncation so no resolved secret value reaches an alert body,
+  diagnostic, log, or state file — names at most.
+<!-- /planned-change:alert-command-secret-env-and-diagnostics -->
 
 
 ### Override-merge model
