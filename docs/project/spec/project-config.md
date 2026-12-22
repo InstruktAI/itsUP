@@ -8,6 +8,7 @@ description: 'The per-project declarative configuration contract — itsup-proje
 
 A project lives in `projects/{project}/` and is described by two files:
 
+<!-- planned-change:alert-on-failed-image-pulls -->
 - **`docker-compose.yml`** — a standard Compose file (services, images, volumes,
   env with `${VAR}` placeholders). itsUP loads it as a **raw mapping**
   (`yaml.safe_load`, `lib/data.py:168`), not through a model; the validation
@@ -25,6 +26,32 @@ A project lives in `projects/{project}/` and is described by two files:
     (`scale-up → health-check → kill-old`,
     `project/itsup/design/deployment-orchestration`) and `depends_on: service_healthy`
     gating relies on it.
+<!-- change:alert-on-failed-image-pulls -->
+- **`docker-compose.yml`** — a standard Compose file (services, images, volumes,
+  env with `${VAR}` placeholders). itsUP loads it as a **raw mapping**
+  (`yaml.safe_load`, `lib/data.py:168`), not through a model; the validation
+  gate enforces Compose-schema validity (see Validation rules), and itsUP only
+  injects networks/labels/DNS at generation time. The
+  author writes only the service definitions: ingress, Traefik labels, networks,
+  and DNS are declared in `itsup-project.yml` and injected downstream, never
+  hand-written here. Three authoring constraints the raw-mapping load does **not**
+  enforce but the platform depends on:
+  - **Persist with bind mounts, never named volumes.** The nightly backup tars
+    only bind-mounted state under `upstream/`
+    (`project/itsup/procedure/backup-and-restore`); a named volume lives outside that
+    tree and is silently lost on restore.
+  - **Give each service a healthcheck.** The zero-downtime rollout waits on it
+    (`scale-up → health-check → kill-old`,
+    `project/itsup/design/deployment-orchestration`) and `depends_on: service_healthy`
+    gating relies on it.
+  - **Declare pre-built local-only images with `pull_policy: never`.** Services
+    with a `build:` section (unless `pull_policy: always` is set),
+    `pull_policy: never`, `pull_policy: build`, or an image built by another
+    active service in the same Compose file skip remote pulls during
+    `itsup apply`. An `image:`-only service without `pull_policy: never` or
+    `pull_policy: build` is treated as registry-backed, so a pull refusal fails
+    its deployment (`project/itsup/design/deployment-orchestration`).
+<!-- /planned-change:alert-on-failed-image-pulls -->
 - **`itsup-project.yml`** (legacy name `ingress.yml`, deprecated — see
   `project/itsup/design/network-segmentation`) — the itsUP routing + segmentation
   contract, parsed into the `TraefikConfig` model (`lib/data.py:199`).

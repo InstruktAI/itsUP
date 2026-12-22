@@ -102,6 +102,7 @@ in `project/itsup/spec/secrets-management`.
   gate: a single invalid project or cross-project collision blocks **every**
   deploy (exit 1) — even `itsup apply <one-project>` is refused while any project
   is invalid. (`commands/apply.py:45`)
+<!-- planned-change:alert-on-failed-image-pulls -->
 - `itsup apply` (no argument) deploys **sequentially in topological order**
   (`list_projects_topo()`), prefixed by `dns` then `proxy` — it is **not**
   parallel. It collects failures and exits 1 if any target failed, after
@@ -115,6 +116,34 @@ in `project/itsup/spec/secrets-management`.
   services still get their turn; after the loop finishes, any failed rollout
   raises so the target deploy fails naming the failed service(s) and `itsup
   apply` exits 1 after attempting all remaining targets.
+<!-- change:alert-on-failed-image-pulls -->
+- `itsup apply` (no argument) deploys **sequentially in topological order**
+  (`list_projects_topo()`), prefixed by `dns` then `proxy` — it is **not**
+  parallel. It collects failures, attempts every target, repeats each failed
+  target's failure summary at the end of stderr so downstream failure alerting
+  retains the failing service and image even after noisy subsequent targets,
+  and exits 1 if any target failed. (`commands/apply.py`)
+- Image pulls distinguish locally built services from registry-backed services
+  using Compose's own declarations: services with no `image`, with
+  `pull_policy: never` or `pull_policy: build`, with a `build:` section and no
+  explicit `pull_policy: always`, or sharing an image built by another active
+  service in the same Compose file skip remote pulls and continue deploying
+  cleanly. Every other `image:` service is treated as registry-backed and
+  pulled individually; a failed pull excludes that service and its transitive
+  dependents from `up -d` and rollout while independent services still run, and
+  fails the target deploy naming the failing service and unexpanded image
+  reference.
+- Change detection compares the **live** `docker compose config --hash <service>`
+  against the running container's `com.docker.compose.config-hash` label — there
+  is **no stored hash file**. Per eligible stateless service, rollout is
+  skipped when the hash matches, when the service was not running before
+  (first-time deploy gets a plain `up -d`, no rollout), or when it is not the
+  `--service` filter target. A failed individual rollout is logged and recorded
+  while remaining eligible stateless services still get their turn; after the
+  loop finishes, any pull or rollout failure raises so the target deploy fails
+  naming the failed service(s) and `itsup apply` exits 1 after attempting all
+  remaining targets.
+<!-- /planned-change:alert-on-failed-image-pulls -->
 
 
 ### Host-identity gate (runtime-mutating commands are host-only)

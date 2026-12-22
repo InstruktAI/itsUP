@@ -13,10 +13,15 @@ Key features:
 """
 
 import hashlib
+import json
+import os
 import subprocess
+from collections import deque
+from dataclasses import dataclass
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
+import yaml
 from instrukt_ai_logging import get_logger
 
 from bin.write_artifacts import write_proxy_artifacts, write_upstream
@@ -39,6 +44,344 @@ logger = get_logger(f"itsup.{__name__}")
 DOCKER_PS_ARGV_HEAD = ("docker", "ps", "--filter")
 DOCKER_PS_ARGV_TAIL = ("--format", "{{.Names}}")
 CONTAINER_NAME_FILTER = "name=%s-%s"
+LOCAL_ONLY_PULL_POLICIES = frozenset({"never", "build"})
+ALWAYS_PULL_POLICY = "always"
+SERVICE_REF_PREFIX = "service:"
+CONTAINER_REF_PREFIX = "container:"
+SERVICE_NAMESPACE_KEYS = ("network_mode", "ipc", "pid")
+
+
+@dataclass(frozen=True)
+class _ComposeServiceSpec:
+    """Resolved per-service metadata used to classify pulls and dependencies."""
+
+    name: str
+    image: str | None
+    display_image: str | None
+    has_build: bool
+    pull_policy: str
+    depends_on: tuple[str, ...]
+
+
+def _read_raw_service_images(compose_path: Path) -> dict[str, str]:
+    """Read unexpanded ``image`` literals from YAML so diagnostics never leak secrets."""
+    try:
+        parsed = yaml.safe_load(compose_path.read_text(encoding="utf-8"))
+    except (OSError, yaml.YAMLError):
+        return {}
+    if not isinstance(parsed, dict):
+        return {}
+    services = parsed.get("services")
+    if not isinstance(services, dict):
+        return {}
+    raw_images: dict[str, str] = {}
+    for service_name, service_cfg in services.items():
+        if isinstance(service_cfg, dict):
+            image = service_cfg.get("image")
+            if isinstance(image, str) and image.strip():
+                raw_images[str(service_name)] = image.strip()
+    return raw_images
+
+
+def _safe_display_image(
+    raw_image: str | None,
+    resolved_image: str | None,
+    env: Optional[Dict[str, str]],
+) -> str | None:
+    """Return a secret-safe image reference for logs and failure diagnostics."""
+    if raw_image:
+        return raw_image
+    if not resolved_image:
+        return None
+    if env:
+        for key, value in env.items():
+            if value and os.environ.get(key) != value and value in resolved_image:
+                return None
+    return resolved_image
+
+
+def _extract_service_dependencies(
+    service_cfg: dict[str, Any],  # guard: loose-dict - docker compose JSON output
+    known_services: set[str],
+) -> tuple[str, ...]:
+    """Extract direct service dependencies from a resolved Compose service object."""
+    deps: list[str] = []
+
+    def _add(candidate: str) -> None:
+        if candidate in known_services and candidate not in deps:
+            deps.append(candidate)
+
+    depends_on = service_cfg.get("depends_on")
+    if isinstance(depends_on, dict):
+        for dep in depends_on:
+            _add(str(dep))
+    elif isinstance(depends_on, list):
+        for dep in depends_on:
+            _add(str(dep))
+
+    for field in SERVICE_NAMESPACE_KEYS:
+        val = service_cfg.get(field)
+        if isinstance(val, str) and val.startswith(SERVICE_REF_PREFIX):
+            _add(val[len(SERVICE_REF_PREFIX) :].strip())
+
+    volumes_from = service_cfg.get("volumes_from")
+    if isinstance(volumes_from, list):
+        for entry in volumes_from:
+            if not isinstance(entry, str) or entry.startswith(CONTAINER_REF_PREFIX):
+                continue
+            target = entry[len(SERVICE_REF_PREFIX) :] if entry.startswith(SERVICE_REF_PREFIX) else entry
+            _add(target.split(":", 1)[0].strip())
+
+    return tuple(deps)
+
+
+def _parse_service_spec(
+    name: str,
+    service_cfg: Any,
+    raw_images: dict[str, str],
+    known_services: set[str],
+    env: Optional[Dict[str, str]],
+) -> _ComposeServiceSpec:
+    """Build one ``_ComposeServiceSpec`` from a resolved Compose service object."""
+    cfg = service_cfg if isinstance(service_cfg, dict) else {}
+    image_val = cfg.get("image")
+    resolved_image = image_val.strip() if isinstance(image_val, str) and image_val.strip() else None
+    pull_policy_val = cfg.get("pull_policy")
+    pull_policy = pull_policy_val.strip().lower() if isinstance(pull_policy_val, str) else ""
+    return _ComposeServiceSpec(
+        name=name,
+        image=resolved_image,
+        display_image=_safe_display_image(raw_images.get(name), resolved_image, env),
+        has_build=bool(cfg.get("build")),
+        pull_policy=pull_policy,
+        depends_on=_extract_service_dependencies(cfg, known_services),
+    )
+
+
+def _load_compose_services(
+    compose_path: Path,
+    env: Optional[Dict[str, str]],
+) -> dict[str, _ComposeServiceSpec]:
+    """Resolve effective Compose service specs via ``docker compose config --format json``."""
+    cmd = ["docker", "compose", "-f", str(compose_path), "config", "--format", "json"]
+    try:
+        result = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
+    except OSError as exc:
+        raise RuntimeError(f"Failed to resolve compose config for {compose_path}: {exc.strerror or exc}") from exc
+
+    if result.returncode != 0:
+        logger.error("docker compose config failed for %s (exit %s)", compose_path, result.returncode)
+        raise RuntimeError(f"docker compose config failed for {compose_path} (exit {result.returncode})")
+
+    try:
+        parsed = json.loads(result.stdout)
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"Invalid docker compose config JSON for {compose_path}") from exc
+
+    if not isinstance(parsed, dict):
+        raise RuntimeError(f"Unexpected docker compose config format for {compose_path}")
+
+    services_raw = parsed.get("services") or {}
+    if not isinstance(services_raw, dict):
+        raise RuntimeError(f"Unexpected services mapping in docker compose config for {compose_path}")
+
+    raw_images = _read_raw_service_images(compose_path)
+    known_services = {str(name) for name in services_raw}
+    return {
+        str(service_name): _parse_service_spec(str(service_name), service_cfg, raw_images, known_services, env)
+        for service_name, service_cfg in services_raw.items()
+    }
+
+
+def _requires_registry_pull(spec: _ComposeServiceSpec, built_images: set[str]) -> bool:
+    """Return True when a service should pull from a registry and fail on refusal."""
+    if not spec.image:
+        return False
+    if spec.pull_policy in LOCAL_ONLY_PULL_POLICIES:
+        return False
+    if spec.pull_policy == ALWAYS_PULL_POLICY:
+        return True
+    if spec.has_build:
+        return False
+    if spec.image in built_images:
+        return False
+    return True
+
+
+def _format_service_image(service: str, display_image: str | None) -> str:
+    return f"{service} ({display_image})" if display_image else service
+
+
+def _pull_required_images(
+    compose_path: Path,
+    target_services: list[str],
+    all_specs: dict[str, _ComposeServiceSpec],
+    env: Optional[Dict[str, str]],
+) -> list[tuple[str, str | None]]:
+    """Pull each registry-backed target service independently; return failed ``(service, display_image)``."""
+    built_images = {spec.image for spec in all_specs.values() if spec.has_build and spec.image}
+    failed_pulls: list[tuple[str, str | None]] = []
+
+    for service in target_services:
+        spec = all_specs[service]
+        if not _requires_registry_pull(spec, built_images):
+            logger.info("Skipping image pull for local/buildable service %s in %s", service, compose_path.parent)
+            continue
+
+        pull_cmd = ["docker", "compose", "-f", str(compose_path), "pull", service]
+        label = _format_service_image(service, spec.display_image)
+        try:
+            result = subprocess.run(pull_cmd, env=env, capture_output=True, text=True, check=False)
+        except OSError as exc:
+            logger.error(
+                "Image pull failed for %s in %s (%s); continuing remaining services",
+                label,
+                compose_path.parent,
+                exc.strerror or exc,
+            )
+            failed_pulls.append((service, spec.display_image))
+            continue
+
+        if result.returncode != 0:
+            logger.error(
+                "Image pull failed for %s in %s (exit %s); continuing remaining services",
+                label,
+                compose_path.parent,
+                result.returncode,
+            )
+            failed_pulls.append((service, spec.display_image))
+        else:
+            logger.debug("Pulled image for %s in %s", service, compose_path.parent)
+
+    return failed_pulls
+
+
+def _find_blocked_dependents(
+    target_services: list[str],
+    all_specs: dict[str, _ComposeServiceSpec],
+    failed_pull_set: set[str],
+) -> dict[str, list[str]]:
+    """Return services in ``target_services`` that transitively depend on any failed pull."""
+    blocked: dict[str, list[str]] = {}
+    for service in target_services:
+        if service in failed_pull_set:
+            continue
+        blocking: set[str] = set()
+        visited: set[str] = {service}
+        queue: deque[str] = deque(all_specs[service].depends_on)
+        while queue:
+            dep = queue.popleft()
+            if dep in visited:
+                continue
+            visited.add(dep)
+            if dep in failed_pull_set:
+                blocking.add(dep)
+                continue
+            dep_spec = all_specs.get(dep)
+            if dep_spec is not None:
+                queue.extend(dep_spec.depends_on)
+        if blocking:
+            blocked[service] = sorted(blocking)
+    return blocked
+
+
+def _format_deploy_failures(
+    failed_pulls: list[tuple[str, str | None]],
+    deferred_dependents: dict[str, list[str]],
+    probe_error: str | None,
+    up_error: str | None,
+    failed_rollouts: list[str],
+) -> str:
+    """Assemble one concise, secret-safe failure summary across deploy stages."""
+    parts: list[str] = []
+    if failed_pulls:
+        pull_items = ", ".join(_format_service_image(svc, img) for svc, img in failed_pulls)
+        parts.append(f"Image pull failed for {pull_items}")
+    if deferred_dependents:
+        deferred_items = ", ".join(f"{svc} (requires {', '.join(deps)})" for svc, deps in deferred_dependents.items())
+        parts.append(f"Deployment deferred for {deferred_items}")
+    if probe_error:
+        parts.append(f"Running-state probe failed: {probe_error}")
+    if up_error:
+        parts.append(f"Container start failed: {up_error}")
+    if failed_rollouts:
+        parts.append(f"Rollout failed for service(s): {', '.join(failed_rollouts)}")
+    return "; ".join(parts)
+
+
+def _select_eligible_services(
+    compose_dir: str,
+    target_services: list[str],
+    all_specs: dict[str, _ComposeServiceSpec],
+    failed_pull_set: set[str],
+    service_filter: Optional[str],
+) -> tuple[list[str], dict[str, list[str]]]:
+    """Partition ``target_services`` into deploy-eligible services and blocked dependents."""
+    if not failed_pull_set:
+        return target_services, {}
+    if service_filter:
+        return [], {}
+    deferred_dependents = _find_blocked_dependents(target_services, all_specs, failed_pull_set)
+    for dep_svc, blockers in deferred_dependents.items():
+        logger.warning(
+            "Deferring %s in %s because required image pull failed for %s",
+            dep_svc,
+            compose_dir,
+            ", ".join(blockers),
+        )
+    eligible_services = [
+        svc for svc in target_services if svc not in failed_pull_set and svc not in deferred_dependents
+    ]
+    return eligible_services, deferred_dependents
+
+
+def _start_and_rollout_eligible(
+    compose_dir: str,
+    compose_path: Path,
+    *,
+    eligible_services: list[str],
+    stateless_targets: list[str],
+    has_stateless_config: bool,
+    has_pull_failures: bool,
+    service_filter: Optional[str],
+    force_rollout: set[str],
+    env: Optional[Dict[str, str]],
+) -> tuple[str | None, str | None, list[str]]:
+    """Run running-state probes, ``up -d``, and conditional rollouts for eligible services."""
+    services_running_before: dict[str, bool] = {}
+    if stateless_targets:
+        try:
+            for service in stateless_targets:
+                services_running_before[service] = service_is_running(compose_dir, service)
+        except (subprocess.CalledProcessError, OSError) as exc:
+            if not has_pull_failures:
+                raise
+            return str(exc), None, []
+
+    up_cmd = ["docker", "compose", "-f", str(compose_path), "up", "-d"]
+    if has_pull_failures:
+        up_cmd.extend(eligible_services)
+    elif service_filter:
+        up_cmd.append(service_filter)
+
+    logger.info(f"Starting services in {compose_dir}...")
+    try:
+        subprocess.run(up_cmd, env=env, check=True)
+    except (subprocess.CalledProcessError, OSError) as exc:
+        if not has_pull_failures:
+            raise
+        return None, str(exc), []
+
+    if stateless_targets:
+        logger.info(f"Checking stateless services for rollout: {', '.join(stateless_targets)}")
+        failed_rollouts = _rollout_eligible_services(
+            compose_dir, stateless_targets, services_running_before, force_rollout, env
+        )
+        return None, None, failed_rollouts
+
+    if not has_stateless_config:
+        logger.debug(f"No stateless services configured for {compose_dir}")
+    return None, None, []
 
 
 def service_is_running(compose_dir: str, service: str) -> bool:
@@ -196,7 +539,31 @@ def rollout_service(compose_dir: str, service: str, env: Optional[Dict[str, str]
         raise
 
 
-def smart_deploy(  # pylint: disable=too-many-positional-arguments,too-many-branches  # Public deploy API mirrors compose inputs.
+def _rollout_eligible_services(
+    compose_dir: str,
+    stateless_targets: list[str],
+    services_running_before: dict[str, bool],
+    force_rollout: set[str],
+    env: Optional[Dict[str, str]],
+) -> list[str]:
+    """Roll out changed stateless services and return the list of services whose rollout failed."""
+    failed_rollouts: list[str] = []
+    for service in stateless_targets:
+        if not services_running_before.get(service, False):
+            logger.info(f"Skipping rollout for {service} (first-time deployment)")
+            continue
+        if service not in force_rollout and not service_needs_update(compose_dir, service, env):
+            logger.info(f"Skipping rollout for {service} (no changes)")
+            continue
+        try:
+            rollout_service(compose_dir, service, env)
+        except (subprocess.CalledProcessError, OSError):
+            logger.error("Failed to rollout %s; continuing remaining services", service)
+            failed_rollouts.append(service)
+    return failed_rollouts
+
+
+def smart_deploy(  # pylint: disable=too-many-positional-arguments  # Public deploy API mirrors compose inputs.
     compose_dir: str,
     compose_file: str = "docker-compose.yml",
     stateless_services: Optional[List[str]] = None,
@@ -207,12 +574,15 @@ def smart_deploy(  # pylint: disable=too-many-positional-arguments,too-many-bran
     """Deploy a Docker Compose stack with smart rollout for stateless services
 
     Process:
-    1. Pull latest images
-    2. Deploy with docker compose up -d
-    3. For each stateless service:
+    1. Resolve Compose services and pull registry-backed images individually
+       (skipping locally built/local-only services)
+    2. Deploy eligible services with docker compose up -d (excluding failed
+       pulls and their transitive dependents)
+    3. For each eligible stateless service:
        - Check if config changed (hash comparison)
        - If changed: perform zero-downtime rollout
        - If unchanged: skip rollout
+    4. Raise one aggregated error if any pull, probe, start, or rollout failed
 
     Args:
         compose_dir: Directory containing docker-compose.yml
@@ -242,65 +612,48 @@ def smart_deploy(  # pylint: disable=too-many-positional-arguments,too-many-bran
     if force_rollout is None:
         force_rollout = set()
 
-    service_suffix = f" (service: {service_filter})" if service_filter else ""
-    logger.info("Deploying %s...%s", compose_dir, service_suffix)
+    logger.info("Deploying %s...%s", compose_dir, f" (service: {service_filter})" if service_filter else "")
 
-    # Pull images
-    pull_cmd = ["docker", "compose", "-f", f"{compose_dir}/{compose_file}", "pull"]
+    compose_path = Path(compose_dir) / compose_file
+    all_specs = _load_compose_services(compose_path, env)
+
     if service_filter:
-        pull_cmd.append(service_filter)
+        if service_filter not in all_specs:
+            raise RuntimeError(f"Service '{service_filter}' not found in {compose_dir}/{compose_file}")
+        target_services = [service_filter]
+    else:
+        target_services = list(all_specs.keys())
 
     logger.info(f"Pulling images for {compose_dir}...")
-    subprocess.run(pull_cmd, env=env, check=False)  # Don't fail on pull errors (local images)
+    failed_pulls = _pull_required_images(compose_path, target_services, all_specs, env)
+    eligible_services, deferred_dependents = _select_eligible_services(
+        compose_dir,
+        target_services,
+        all_specs,
+        {svc for svc, _ in failed_pulls},
+        service_filter,
+    )
 
-    # Check which stateless services are currently running BEFORE docker compose up
-    services_running_before = {}
-    if stateless_services:
-        for service in stateless_services:
-            if service_filter and service != service_filter:
-                continue
-            services_running_before[service] = service_is_running(compose_dir, service)
+    probe_error, up_error, failed_rollouts = (
+        _start_and_rollout_eligible(
+            compose_dir,
+            compose_path,
+            eligible_services=eligible_services,
+            stateless_targets=[svc for svc in stateless_services if svc in set(eligible_services)],
+            has_stateless_config=bool(stateless_services),
+            has_pull_failures=bool(failed_pulls),
+            service_filter=service_filter,
+            force_rollout=force_rollout,
+            env=env,
+        )
+        if (not failed_pulls or eligible_services)
+        else (None, None, [])
+    )
 
-    # Deploy with docker compose up -d
-    up_cmd = ["docker", "compose", "-f", f"{compose_dir}/{compose_file}", "up", "-d"]
-    if service_filter:
-        up_cmd.append(service_filter)
-
-    logger.info(f"Starting services in {compose_dir}...")
-    subprocess.run(up_cmd, env=env, check=True)
-
-    # Rollout stateless services for zero downtime (only if they were already running)
-    if stateless_services:
-        logger.info(f"Checking stateless services for rollout: {', '.join(stateless_services)}")
-        failed_rollouts: list[str] = []
-
-        for service in stateless_services:
-            # Skip if specific service requested and this isn't it
-            if service_filter and service != service_filter:
-                continue
-
-            # Skip rollout if service wasn't running before (first-time deployment)
-            if not services_running_before.get(service, False):
-                logger.info(f"Skipping rollout for {service} (first-time deployment)")
-                continue
-
-            # Check if service needs update (skip if unchanged)
-            if service not in force_rollout and not service_needs_update(compose_dir, service, env):
-                logger.info(f"Skipping rollout for {service} (no changes)")
-                continue
-
-            # Perform zero-downtime rollout; record failures so remaining services
-            # still get their turn before this deploy reports failure.
-            try:
-                rollout_service(compose_dir, service, env)
-            except (subprocess.CalledProcessError, OSError):
-                logger.error("Failed to rollout %s; continuing remaining services", service)
-                failed_rollouts.append(service)
-
-        if failed_rollouts:
-            raise RuntimeError(f"Rollout failed for service(s): {', '.join(failed_rollouts)}")
-    else:
-        logger.debug(f"No stateless services configured for {compose_dir}")
+    if failed_pulls or probe_error or up_error or failed_rollouts:
+        raise RuntimeError(
+            _format_deploy_failures(failed_pulls, deferred_dependents, probe_error, up_error, failed_rollouts)
+        )
 
 
 # Stack-specific deployment helpers

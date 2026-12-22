@@ -23,11 +23,20 @@ The failure hook cannot see the failure class where the unit never ran at all â€
 masked unit, or a timer that never fired. A deadman assertion covers that class by
 asserting the age of the last successful nightly apply.
 
+<!-- planned-change:alert-on-failed-image-pulls -->
 Supervisor `OnFailure=` hooks and the apply deadman are Linux/systemd
 capabilities; background deployment failures triggered through the management
 API (reconciles and image updates), failed zero-downtime rollouts surfaced
 through apply, host runtime status checks of the alert route, and explicit
 operator test alerts all use the same single instance-wide `alert.command`.
+<!-- change:alert-on-failed-image-pulls -->
+Supervisor `OnFailure=` hooks and the apply deadman are Linux/systemd
+capabilities; background deployment failures triggered through the management
+API (reconciles and image updates), failed registry image pulls and failed
+zero-downtime rollouts surfaced through apply, host runtime status checks of
+the alert route, and explicit operator test alerts all use the same single
+instance-wide `alert.command`.
+<!-- /planned-change:alert-on-failed-image-pulls -->
 Alerting failures never abort a deployment. The configuration surface and the
 alert command contract are specified in `project/itsup/spec/itsup-config`; the
 operations it covers are listed in `project/itsup/spec/runtime-operations`.
@@ -133,6 +142,27 @@ When an operator sends a test alert
 Then the configured command runs once with a test alert body
 And a successful test alert clears a previously failed alert status
 ```
+
+<!-- planned:alert-on-failed-image-pulls -->
+### UC-OFA14: A failed registry image pull fails the apply after remaining services and targets run
+
+```gherkin
+Given an apply deploys a stack with a registry-backed service whose image pull fails alongside independent services
+When the apply completes its pass
+Then every independent service and remaining target still gets its update attempt
+And any service depending on the failed service is deferred rather than started on a stale or missing image
+And the apply ends as failed naming the failing service and image
+```
+
+### UC-OFA15: Locally built services keep deploying without failing image pulls
+
+```gherkin
+Given a project defines a locally built service or a pre-built local-only image
+When an apply deploys that project
+Then its locally built image is not failed for having no remote registry image
+And the project deploys cleanly
+```
+<!-- /planned:alert-on-failed-image-pulls -->
 
 ## Canonical fields
 
