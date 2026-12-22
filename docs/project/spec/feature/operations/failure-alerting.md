@@ -6,6 +6,8 @@ binding_reservations:
   UC-OFA9: alert-on-failed-deployments
   UC-OFA10: alert-on-failed-deployments
   UC-OFA11: alert-on-failed-deployments
+  UC-OFA12: alert-command-secret-env-and-diagnostics
+  UC-OFA13: alert-command-secret-env-and-diagnostics
 ---
 
 # Failure Alerting — Spec
@@ -134,7 +136,6 @@ Then the configured command runs once with a test alert body
 And a successful test alert clears a previously failed alert status
 ```
 
-<!-- planned:alert-command-secret-env-and-diagnostics -->
 ### UC-OFA12: An alert command receives referenced secrets through declared environment variables instead of process arguments
 
 ```gherkin
@@ -154,7 +155,6 @@ Then the composer records and surfaces a bounded failure diagnostic
 And no resolved secret value appears in logs, journal output, host runtime status, or the alert state record
 And the alert failure does not abort deployment work
 ```
-<!-- /planned:alert-command-secret-env-and-diagnostics -->
 
 ## Canonical fields
 

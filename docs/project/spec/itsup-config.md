@@ -82,47 +82,14 @@ values from `/run/secrets/*` files (`tpl/docker-compose.yml.j2:51-55,107-113`;
 template. itsUP composes the alert and hands it to that command; nothing in this
 repository knows or names a transport.
 
-<!-- planned-change:alert-command-secret-env-and-diagnostics -->
-| Key | Type | Required | Meaning |
-|-----|------|----------|---------|
-| `alert` | map | no | Ops failure-alerting settings. |
-| `alert.command` | str | no (default: unset) | Command template run for each composed alert. Unset — key, map, or file absent — is a valid configuration: no command runs, the suppressed alert is recorded in the journal, and the composer exits successfully. |
-<!-- change:alert-command-secret-env-and-diagnostics -->
 | Key | Type | Required | Meaning |
 |-----|------|----------|---------|
 | `alert` | map | no | Ops failure-alerting settings. |
 | `alert.command` | str | no (default: unset) | Command template run for each composed alert. Unset — key, map, or file absent — is a valid configuration: no command runs, the suppressed alert is recorded in the journal, and the composer exits successfully. |
 | `alert.env` | map[str, str] | no | Explicit environment variables injected into the alert command process. Keys must be valid environment variable names and may not override `ITSUP_ALERT_UNIT`; values are strings whose `${VAR}` placeholders resolve from infrastructure secrets (`secrets/itsup.{enc.txt\|txt}`). |
-<!-- /planned-change:alert-command-secret-env-and-diagnostics -->
 
 Contract of the template:
 
-<!-- planned-change:alert-command-secret-env-and-diagnostics -->
-- **It is argv, not a shell line.** The template is split into arguments once,
-  before any placeholder resolves, and executed without a shell. A `${VAR}`
-  placeholder resolves inside the argument that carries it, so a value holding
-  whitespace or shell metacharacters stays one argument and can never introduce
-  another argument or command.
-- **`${VAR}` placeholders resolve from the itsUP infrastructure secrets**
-  (`secrets/itsup.{enc.txt|txt}`, loaded per-context — see
-  `project/itsup/spec/secrets-management`). A token-bearing transport therefore holds
-  its credential in the secrets file and only its placeholder in
-  `projects/itsup.yml`.
-- **A malformed or unresolvable command fails at the boundary, before any child
-  process starts.** `alert.command` is valid only when it is a non-empty string
-  that splits to a non-empty argument vector and every `${VAR}` it names resolves
-  to a non-empty secret. A value that is not a string, splits to nothing, or
-  references an absent secret is rejected with a diagnostic naming the offending
-  key or placeholder — it is never silently substituted with an empty value.
-  This is the one place `${VAR}` does **not** follow itsUP's compose-passthrough
-  behaviour, because the resolved value is executed rather than passed to a
-  container: an empty substitution there would run a different command than the
-  operator configured.
-- **The alert body arrives on the command's standard input**; it is never
-  interpolated into an argument. The failed unit's identity is additionally
-  available to the command as `ITSUP_ALERT_UNIT` in its environment.
-- **Secret values never enter an alert body** — names at most.
-<!-- change:alert-command-secret-env-and-diagnostics -->
 - **It is argv, not a shell line.** The template is split into arguments once,
   before any placeholder resolves, and executed without a shell. A `${VAR}`
   placeholder resolves inside the argument that carries it, so a value holding
@@ -162,7 +129,6 @@ Contract of the template:
   value (and its URL-encoded forms) is redacted across the full captured output
   before truncation so no resolved secret value reaches an alert body,
   diagnostic, log, or state file — names at most.
-<!-- /planned-change:alert-command-secret-env-and-diagnostics -->
 
 
 ### Override-merge model
