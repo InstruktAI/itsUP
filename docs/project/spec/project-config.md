@@ -74,9 +74,15 @@ Enums: `Protocol` = `tcp|udp`; `ProxyProtocol` = `v1|v2`; `Router` = `http|tcp|u
 
 ### Route-scoped source-IP allowlist (`Ingress.allow_source_ips`)
 
+<!-- planned-change:enforce-allow-source-ips-on-container-routes -->
 | Field | Type | Default | Meaning |
 |-------|------|---------|---------|
 | `allow_source_ips` | str[] \| null | `null` | Source IPs/CIDRs permitted to reach this route's Traefik router — the proxy-side origin gate. When set, generation emits a per-route `ipAllowList` middleware (`sourceRange`) attached to this route only (`project/itsup/design/artifact-generation`, `project/itsup/spec/feature/deployment/route-scoped-ip-allowlist`). Must be non-empty when set; each entry must parse as an IP address or CIDR network. |
+<!-- change:enforce-allow-source-ips-on-container-routes -->
+| Field | Type | Default | Meaning |
+|-------|------|---------|---------|
+| `allow_source_ips` | str[] \| null | `null` | Source IPs/CIDRs permitted to reach this route's Traefik router — the proxy-side origin gate. Supported on `http` (container Docker-label and dynamic-file routers) and `tcp` (dynamic-file routers) routes; rejected on `udp` routes (`project/itsup/design/artifact-generation`, `project/itsup/spec/feature/deployment/route-scoped-ip-allowlist`). When set, generation emits a per-route `ipAllowList` middleware (`sourceRange`) attached to this route only. Must be non-empty when set; each entry must parse as an IP address or CIDR network. |
+<!-- /planned-change:enforce-allow-source-ips-on-container-routes -->
 
 ### Validation rules
 
@@ -92,10 +98,20 @@ Enums: `Protocol` = `tcp|udp`; `ProxyProtocol` = `v1|v2`; `Router` = `http|tcp|u
   format; target project must exist; target service must exist in that project.
 - **Model validators** (`lib/models.py`) — `passthrough` on port 80 is allowed
   only for `/.well-known/acme-challenge/`; `ipv4_address` must parse as IPv4.
+<!-- planned-change:enforce-allow-source-ips-on-container-routes -->
 - **Source-IP allowlist** — when an ingress row sets `allow_source_ips`, the
   list must be non-empty and each entry must parse as an IP address or CIDR
   network (`ipaddress.ip_network`, `lib/models.py`); an empty list (which would
   emit no gate and leave the route open) or a malformed entry fails validation.
+<!-- change:enforce-allow-source-ips-on-container-routes -->
+- **Source-IP allowlist** — when an ingress row sets `allow_source_ips`, the
+  route's `router` must be `http` or `tcp` (`udp` fails validation because
+  Traefik UDP routers do not support middlewares), the list must be non-empty,
+  and each entry must parse as an IP address or CIDR network
+  (`ipaddress.ip_network`, `lib/models.py`); an unsupported router, an empty
+  list (which would emit no gate and leave the route open), or a malformed
+  entry fails validation.
+<!-- /planned-change:enforce-allow-source-ips-on-container-routes -->
 - **Compose schema** — a container project's `docker-compose.yml` (decided by
   file presence, the project-type discriminator) must pass Docker Compose's own
   schema/semantic validation (`docker compose config --no-interpolate`,

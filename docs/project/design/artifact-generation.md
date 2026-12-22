@@ -62,6 +62,7 @@ overrides. This snippet is the contract for that translation. Network assignment
 
 ## Invariants
 
+<!-- planned-change:enforce-allow-source-ips-on-container-routes -->
 1. **HTTP ingress → Docker labels; TCP/UDP → dynamic-file routers.**
    `inject_traefik_labels()` (`bin/write_artifacts.py:70`) emits labels **only**
    for `router: http` rows. TCP/UDP label generation is intentionally disabled
@@ -82,6 +83,35 @@ overrides. This snippet is the contract for that translation. Network assignment
    backend unredirected. The `web` entrypoint enables Traefik's ACME bypass so
    a more-specific challenge router can forward that carve-out while Traefik's
    internal router continues handling its other HTTP-01 challenges.
+<!-- change:enforce-allow-source-ips-on-container-routes -->
+1. **HTTP ingress → Docker labels; TCP/UDP → dynamic-file routers.**
+   `inject_traefik_labels()` (`bin/write_artifacts.py`) emits labels **only**
+   for `router: http` rows. TCP/UDP label generation is intentionally disabled
+   because they need dedicated entrypoints declared in `traefik.yml`;
+   they are instead rendered as dynamic-file routers + entrypoints
+   (`write_dynamic_routers`, `write_traefik_config`). Router/service name is
+   `{project}-{service}-{port}` when unique for that `(service, port)`, and
+   `{project}-{service}-{port}-{index}` when multiple HTTP ingress rows share
+   the same service and port so sibling routes never collide.
+2. **HTTP label set**: `traefik.enable=true`,
+   `entrypoints=web-secure`, host rule from `tls.main+sans` else `domain`,
+   `tls=true`, `tls.certresolver=letsencrypt`, SANs via `tls.domains[0]`, and
+   `loadbalancer.server.port`. When `allow_source_ips` is set on the ingress
+   row, label generation also emits
+   `traefik.http.middlewares.{router_name}-ipallowlist.ipallowlist.sourcerange`
+   and attaches `{router_name}-ipallowlist` to `{router_name}`. A companion
+   `{router_name}-redirect` router is also emitted on the plain `web`
+   entrypoint, same host rule, with `middlewares=redirect@file` (or
+   `middlewares={router_name}-ipallowlist,redirect@file` when
+   `allow_source_ips` is set) sending it to HTTPS. `HTTP_REDIRECT_RULE_LABEL`
+   groups the host rule and excludes `ACME_CHALLENGE_PATH_PREFIX` so challenge
+   requests reach their ACME handler regardless of host-rule length. The companion
+   is skipped only for the `ACME_CHALLENGE_PATH_PREFIX` passthrough carve-out,
+   which must reach its backend unredirected. The `web` entrypoint enables
+   Traefik's ACME bypass so a more-specific challenge router can forward that
+   carve-out while Traefik's internal router continues handling its other
+   HTTP-01 challenges.
+<!-- /planned-change:enforce-allow-source-ips-on-container-routes -->
 3. **Entrypoints.** Static `ping:127.0.0.1:8082`, `web:8080`, and
    `web-secure:8443` always exist and enable `reusePort` for zero-downtime
    Traefik replacement; a container-private loopback `selfcheck` entrypoint
@@ -126,6 +156,7 @@ overrides. This snippet is the contract for that translation. Network assignment
    (and matching services) instead of colliding on one router key. The index
    suffix is unique by construction — no lossy path transform, so no separate
    uniqueness validation is needed.
+<!-- planned-change:enforce-allow-source-ips-on-container-routes -->
 10. **Per-route source-IP gate.** An ingress row carrying `allow_source_ips`
     makes `write_dynamic_routers` emit a Traefik `ipAllowList` middleware
     (`sourceRange` = the declared list) and attach it to that route's router
@@ -133,6 +164,21 @@ overrides. This snippet is the contract for that translation. Network assignment
     per-route counterpart to the global entrypoint chain
     (`project/itsup/spec/feature/deployment/http-security-middlewares`). Contract:
     `project/itsup/spec/feature/deployment/route-scoped-ip-allowlist`.
+<!-- change:enforce-allow-source-ips-on-container-routes -->
+10. **Per-route source-IP gate.** An ingress row carrying `allow_source_ips`
+    emits a per-route Traefik `ipAllowList` middleware (`sourceRange` = the
+    declared list) attached to that route alone across every supported route
+    surface: container HTTP Docker labels (`inject_traefik_labels`, on both the
+    HTTPS router and its companion HTTP redirect router), dynamic-file HTTP
+    routers (`routers-http.yml`), and dynamic-file TCP routers
+    (`routers-tcp.yml`, under `tcp.middlewares`, with collision-free index
+    suffixes when multiple TCP routes in one project share `(host, port)`).
+    Routes without the field emit no per-route middleware, and `router: udp`
+    fails validation because Traefik UDP routers do not support middlewares.
+    This is the per-route counterpart to the global entrypoint chain
+    (`project/itsup/spec/feature/deployment/http-security-middlewares`). Contract:
+    `project/itsup/spec/feature/deployment/route-scoped-ip-allowlist`.
+<!-- /planned-change:enforce-allow-source-ips-on-container-routes -->
 
 ## Primary flows
 

@@ -151,6 +151,13 @@ def inject_traefik_labels(
 
     services = compose.get("services", {})
 
+    http_route_counts: dict[tuple[str, int], int] = {}
+    for ingress in traefik_config.ingress:
+        if ingress.router == "http" and ingress.service is not None and ingress.service in services:
+            route_key = (ingress.service, ingress.port)
+            http_route_counts[route_key] = http_route_counts.get(route_key, 0) + 1
+    http_route_seen: dict[tuple[str, int], int] = {}
+
     for ingress in traefik_config.ingress:
         service_name = ingress.service
         if service_name not in services:
@@ -167,9 +174,16 @@ def inject_traefik_labels(
             labels = [f"{k}={v}" for k, v in labels.items()]
             services[service_name]["labels"] = labels
 
-        # Build Traefik labels
-        # Make router name unique by including port to handle multiple ingress entries for same service
-        router_name = f"{project_name}-{service_name}-{ingress.port}"
+        # Build Traefik labels. Keep {project}-{service}-{port} when unique so
+        # existing containers do not churn, and append a per-key index only when
+        # multiple HTTP ingress rows share the same service and port.
+        if ingress.router == "http" and http_route_counts.get((service_name, ingress.port), 0) > 1:
+            route_key = (service_name, ingress.port)
+            route_index = http_route_seen.get(route_key, 0)
+            http_route_seen[route_key] = route_index + 1
+            router_name = f"{project_name}-{service_name}-{ingress.port}-{route_index}"
+        else:
+            router_name = f"{project_name}-{service_name}-{ingress.port}"
 
         # Enable Traefik (only once per service, not per ingress)
         if "traefik.enable=true" not in labels:
@@ -179,6 +193,13 @@ def inject_traefik_labels(
         if ingress.router == "http":
             # HTTP router
             labels.append(f"traefik.http.routers.{router_name}.entrypoints=web-secure")
+
+            allowlist_middleware: str | None = None
+            if ingress.allow_source_ips:
+                allowlist_middleware = f"{router_name}-ipallowlist"
+                source_range = ",".join(ingress.allow_source_ips)
+                labels.append(f"traefik.http.middlewares.{allowlist_middleware}.ipallowlist.sourcerange={source_range}")
+                labels.append(f"traefik.http.routers.{router_name}.middlewares={allowlist_middleware}")
 
             # Domain-based rule
             domains = []
@@ -219,7 +240,10 @@ def inject_traefik_labels(
                         )
                     )
                     labels.append(f"traefik.http.routers.{redirect_router}.service={router_name}")
-                    labels.append(f"traefik.http.routers.{redirect_router}.middlewares=redirect@file")
+                    redirect_middlewares = (
+                        f"{allowlist_middleware},redirect@file" if allowlist_middleware else "redirect@file"
+                    )
+                    labels.append(f"traefik.http.routers.{redirect_router}.middlewares={redirect_middlewares}")
 
             # Service port
             labels.append(f"traefik.http.services.{router_name}.loadbalancer.server.port={ingress.port}")
@@ -601,6 +625,35 @@ def write_middleware_config() -> None:
     write_file_if_changed(middleware_config_file, content, "middlewares.yml")
 
 
+def _build_tcp_routes(
+    project_name: str,
+    tcp_services: list[dict[str, Any]],  # guard: loose-dict - template service entries
+) -> list[dict[str, Any]]:  # guard: loose-dict - template route entries
+    """Build collision-free TCP route entries, preserving legacy names when unique."""
+    route_counts: dict[tuple[str, int], int] = {}
+    for service in tcp_services:
+        host_slug = service["host"].replace(".", "-")
+        for ingress in service["ingress"]:
+            key = (host_slug, ingress.port)
+            route_counts[key] = route_counts.get(key, 0) + 1
+
+    route_seen: dict[tuple[str, int], int] = {}
+    routes: list[dict[str, Any]] = []
+    for service in tcp_services:
+        host_slug = service["host"].replace(".", "-")
+        for ingress in service["ingress"]:
+            key = (host_slug, ingress.port)
+            base_name = f"{project_name}-{host_slug}-{ingress.port}"
+            if route_counts[key] > 1:
+                idx = route_seen.get(key, 0)
+                route_seen[key] = idx + 1
+                route_name = f"{base_name}-{idx}"
+            else:
+                route_name = base_name
+            routes.append({"name": route_name, "host": service["host"], "ingress": ingress})
+    return routes
+
+
 def write_dynamic_routers() -> None:
     """Generate dynamic Traefik router configs"""
     logger.info("Generating dynamic router configs")
@@ -701,7 +754,7 @@ def write_dynamic_routers() -> None:
         if http_services:
             projects_http.append({"name": p["name"], "services": http_services})
         if tcp_services:
-            projects_tcp.append({"name": p["name"], "services": tcp_services})
+            projects_tcp.append({"name": p["name"], "routes": _build_tcp_routes(p["name"], tcp_services)})
         if udp_services:
             projects_udp.append({"name": p["name"], "services": udp_services})
 
