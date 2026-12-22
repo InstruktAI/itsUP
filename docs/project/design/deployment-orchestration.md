@@ -77,10 +77,9 @@ Validate gate → for each target in dependency order, `deploy_*` →
 `smart_deploy` (pull → `up -d` → conditional rollout of stateless services).
 <!-- change:alert-on-failed-image-pulls -->
 Validate gate → for each target in dependency order, `deploy_*` →
-`smart_deploy` (resolve Compose config → per-service registry pull, skipping
-locally built/local-only services → `up -d` on eligible services → conditional
-rollout of eligible stateless services → raise aggregated failure if any pull,
-probe, start, or rollout failed).
+`smart_deploy` (resolve Compose config → per-service registry pull → `up -d` on
+start-eligible services → conditional rollout of eligible stateless services →
+raise aggregated failure if any pull, probe, start, or rollout failed).
 <!-- /planned-change:alert-on-failed-image-pulls -->
 
 ### `itsup run` — orchestrated boot
@@ -114,13 +113,17 @@ stopped containers.
   declare `build:` without explicit `pull_policy: always`, or share an image
   built by another active service in the same Compose file (unless
   `pull_policy: always`). Remaining services are pulled individually so one
-  failure does not abort independent services. When a required pull fails, that
-  service and its transitive dependents are excluded from `up -d` and rollout
-  while independent services still deploy; after remaining services finish,
-  `smart_deploy` raises naming the failing service(s) and unexpanded image
-  reference(s) (plus any deferred dependents and rollout failures) so
-  `itsup apply`, reconcile, and image-update failure alerting notify the owner
-  without pruning proxy plugin releases on a failed proxy deploy.
+  failure does not abort independent services. When a required pull fails, a
+  service whose image is already present locally (unless `pull_policy: always`)
+  and its dependents still run through `up -d` and conditional rollout so
+  reboots and mounted-config rollouts keep them live; only unstartable services
+  (missing local image or `pull_policy: always`) and their transitive dependents
+  from normalized `depends_on` are withheld so independent services still run.
+  After remaining services finish, `smart_deploy` raises naming the failing
+  service(s), unexpanded image reference(s), and a bounded secret-redacted cause
+  (plus any deferred dependents and rollout failures) so `itsup apply`,
+  reconcile, and image-update failure alerting notify the owner without pruning
+  proxy plugin releases on a failed proxy deploy.
 <!-- /planned-change:alert-on-failed-image-pulls -->
 - **Running-state probe failure** — fatal for that target. `service_is_running`
   reports only what it determined: `docker ps` exits zero with empty output when

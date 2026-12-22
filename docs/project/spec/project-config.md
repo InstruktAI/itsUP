@@ -44,13 +44,10 @@ A project lives in `projects/{project}/` and is described by two files:
     (`scale-up → health-check → kill-old`,
     `project/itsup/design/deployment-orchestration`) and `depends_on: service_healthy`
     gating relies on it.
-  - **Declare pre-built local-only images with `pull_policy: never`.** Services
-    with a `build:` section (unless `pull_policy: always` is set),
-    `pull_policy: never`, `pull_policy: build`, or an image built by another
-    active service in the same Compose file skip remote pulls during
-    `itsup apply`. An `image:`-only service without `pull_policy: never` or
-    `pull_policy: build` is treated as registry-backed, so a pull refusal fails
-    its deployment (`project/itsup/design/deployment-orchestration`).
+  - **Declare pre-built local-only images with `pull_policy: never`.** An
+    `image:`-only service without a local-only pull policy is treated as
+    registry-backed during `itsup apply`; full pull-classification rules live
+    in `project/itsup/design/deployment-orchestration`.
 <!-- /planned-change:alert-on-failed-image-pulls -->
 - **`itsup-project.yml`** (legacy name `ingress.yml`, deprecated — see
   `project/itsup/design/network-segmentation`) — the itsUP routing + segmentation

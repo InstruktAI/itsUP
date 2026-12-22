@@ -121,18 +121,12 @@ in `project/itsup/spec/secrets-management`.
   (`list_projects_topo()`), prefixed by `dns` then `proxy` — it is **not**
   parallel. It collects failures, attempts every target, repeats each failed
   target's failure summary at the end of stderr so downstream failure alerting
-  retains the failing service and image even after noisy subsequent targets,
-  and exits 1 if any target failed. (`commands/apply.py`)
-- Image pulls distinguish locally built services from registry-backed services
-  using Compose's own declarations: services with no `image`, with
-  `pull_policy: never` or `pull_policy: build`, with a `build:` section and no
-  explicit `pull_policy: always`, or sharing an image built by another active
-  service in the same Compose file skip remote pulls and continue deploying
-  cleanly. Every other `image:` service is treated as registry-backed and
-  pulled individually; a failed pull excludes that service and its transitive
-  dependents from `up -d` and rollout while independent services still run, and
-  fails the target deploy naming the failing service and unexpanded image
-  reference.
+  retains the failing service, image, and redacted cause even after noisy
+  subsequent targets, and exits 1 if any target failed. (`commands/apply.py`)
+- Image pulls follow `project/itsup/design/deployment-orchestration`: locally
+  built and declared local-only services skip remote pulls, while a failed
+  registry-backed pull fails that target naming the service, unexpanded image,
+  and redacted cause after remaining services and targets have had their turn.
 - Change detection compares the **live** `docker compose config --hash <service>`
   against the running container's `com.docker.compose.config-hash` label — there
   is **no stored hash file**. Per eligible stateless service, rollout is

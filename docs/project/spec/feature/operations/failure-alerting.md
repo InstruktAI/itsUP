@@ -150,14 +150,14 @@ And a successful test alert clears a previously failed alert status
 Given an apply deploys a stack with a registry-backed service whose image pull fails alongside independent services
 When the apply completes its pass
 Then every independent service and remaining target still gets its update attempt
-And any service depending on the failed service is deferred rather than started on a stale or missing image
-And the apply ends as failed naming the failing service and image
+And any pull-failed service with a usable local image still starts and updates while an unstartable service without one is withheld
+And the apply ends as failed naming the failing service, image, and redacted cause
 ```
 
 ### UC-OFA15: Locally built services keep deploying without failing image pulls
 
 ```gherkin
-Given a project defines a locally built service or a pre-built local-only image
+Given a project defines a locally built service or declares a pre-built local-only service with a non-pulling policy
 When an apply deploys that project
 Then its locally built image is not failed for having no remote registry image
 And the project deploys cleanly
