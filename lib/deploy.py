@@ -20,6 +20,7 @@ from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict, List, Optional
+from urllib.parse import quote
 
 import yaml
 from instrukt_ai_logging import get_logger
@@ -46,6 +47,17 @@ DOCKER_PS_ARGV_TAIL = ("--format", "{{.Names}}")
 CONTAINER_NAME_FILTER = "name=%s-%s"
 LOCAL_ONLY_PULL_POLICIES = frozenset({"never", "build"})
 ALWAYS_PULL_POLICY = "always"
+SUBPROCESS_ERROR_MAX_CHARS = 240
+SECRET_REDACTED_PLACEHOLDER = "[REDACTED]"
+
+
+@dataclass(frozen=True)
+class _PullFailure:
+    """Recorded registry pull failure with secret-safe image and diagnostic detail."""
+
+    service: str
+    display_image: str | None
+    detail: str
 
 
 @dataclass(frozen=True)
@@ -80,6 +92,20 @@ def _read_raw_service_images(compose_path: Path) -> dict[str, str]:
     return raw_images
 
 
+def _injected_secret_values(env: Optional[Dict[str, str]]) -> list[str]:
+    """Return non-empty secret values injected via ``env`` (plus URL-encoded forms), longest first."""
+    if not env:
+        return []
+    tokens: set[str] = set()
+    for key, value in env.items():
+        if value and os.environ.get(key) != value:
+            tokens.add(value)
+            encoded = quote(value, safe="")
+            if encoded:
+                tokens.add(encoded)
+    return sorted(tokens, key=len, reverse=True)
+
+
 def _safe_display_image(
     raw_image: str | None,
     resolved_image: str | None,
@@ -90,11 +116,26 @@ def _safe_display_image(
         return raw_image
     if not resolved_image:
         return None
-    if env:
-        for key, value in env.items():
-            if value and os.environ.get(key) != value and value in resolved_image:
-                return None
+    for secret in _injected_secret_values(env):
+        if secret in resolved_image:
+            return None
     return resolved_image
+
+
+def _sanitize_subprocess_error(stderr: str, env: Optional[Dict[str, str]]) -> str:
+    """Extract a bounded, single-line, secret-redacted cause from subprocess stderr."""
+    if not stderr:
+        return ""
+    redacted = stderr
+    for secret in _injected_secret_values(env):
+        redacted = redacted.replace(secret, SECRET_REDACTED_PLACEHOLDER)
+    lines = [" ".join(line.split()) for line in redacted.splitlines() if line.strip()]
+    if not lines:
+        return ""
+    summary = lines[-1]
+    if len(summary) > SUBPROCESS_ERROR_MAX_CHARS:
+        return summary[: SUBPROCESS_ERROR_MAX_CHARS - 3].rstrip() + "..."
+    return summary
 
 
 def _parse_service_spec(
@@ -138,8 +179,10 @@ def _load_compose_services(
         raise RuntimeError(f"Failed to resolve compose config for {compose_path}: {exc.strerror or exc}") from exc
 
     if result.returncode != 0:
-        logger.error("docker compose config failed for %s (exit %s)", compose_path, result.returncode)
-        raise RuntimeError(f"docker compose config failed for {compose_path} (exit {result.returncode})")
+        detail = _sanitize_subprocess_error(result.stderr, env)
+        reason = f"exit {result.returncode}: {detail}" if detail else f"exit {result.returncode}"
+        logger.error("docker compose config failed for %s (%s)", compose_path, reason)
+        raise RuntimeError(f"docker compose config failed for {compose_path} ({reason})")
 
     try:
         parsed = json.loads(result.stdout)
@@ -185,10 +228,10 @@ def _pull_required_images(
     target_services: list[str],
     all_specs: dict[str, _ComposeServiceSpec],
     env: Optional[Dict[str, str]],
-) -> list[tuple[str, str | None]]:
-    """Pull each registry-backed target service independently; return failed ``(service, display_image)``."""
+) -> list[_PullFailure]:
+    """Pull each registry-backed target service independently and return any failures."""
     built_images = {spec.image for spec in all_specs.values() if spec.has_build and spec.image}
-    failed_pulls: list[tuple[str, str | None]] = []
+    failed_pulls: list[_PullFailure] = []
 
     for service in target_services:
         spec = all_specs[service]
@@ -201,23 +244,26 @@ def _pull_required_images(
         try:
             result = subprocess.run(pull_cmd, env=env, capture_output=True, text=True, check=False)
         except OSError as exc:
+            detail = exc.strerror or str(exc)
             logger.error(
                 "Image pull failed for %s in %s (%s); continuing remaining services",
                 label,
                 compose_path.parent,
-                exc.strerror or exc,
+                detail,
             )
-            failed_pulls.append((service, spec.display_image))
+            failed_pulls.append(_PullFailure(service, spec.display_image, detail))
             continue
 
         if result.returncode != 0:
+            detail = _sanitize_subprocess_error(result.stderr, env)
+            reason = f"exit {result.returncode}: {detail}" if detail else f"exit {result.returncode}"
             logger.error(
-                "Image pull failed for %s in %s (exit %s); continuing remaining services",
+                "Image pull failed for %s in %s (%s); continuing remaining services",
                 label,
                 compose_path.parent,
-                result.returncode,
+                reason,
             )
-            failed_pulls.append((service, spec.display_image))
+            failed_pulls.append(_PullFailure(service, spec.display_image, detail or f"exit {result.returncode}"))
         else:
             logger.debug("Pulled image for %s in %s", service, compose_path.parent)
 
@@ -254,7 +300,7 @@ def _find_blocked_dependents(
 
 
 def _format_deploy_failures(
-    failed_pulls: list[tuple[str, str | None]],
+    failed_pulls: list[_PullFailure],
     deferred_dependents: dict[str, list[str]],
     probe_error: str | None,
     up_error: str | None,
@@ -263,7 +309,14 @@ def _format_deploy_failures(
     """Assemble one concise, secret-safe failure summary across deploy stages."""
     parts: list[str] = []
     if failed_pulls:
-        pull_items = ", ".join(_format_service_image(svc, img) for svc, img in failed_pulls)
+        pull_items = ", ".join(
+            (
+                f"{_format_service_image(fp.service, fp.display_image)}: {fp.detail}"
+                if fp.detail
+                else _format_service_image(fp.service, fp.display_image)
+            )
+            for fp in failed_pulls
+        )
         parts.append(f"Image pull failed for {pull_items}")
     if deferred_dependents:
         deferred_items = ", ".join(f"{svc} (requires {', '.join(deps)})" for svc, deps in deferred_dependents.items())
@@ -627,7 +680,7 @@ def smart_deploy(  # pylint: disable=too-many-positional-arguments  # Public dep
         compose_dir,
         target_services,
         all_specs,
-        {svc for svc, _ in failed_pulls},
+        {fp.service for fp in failed_pulls},
         service_filter,
     )
 
