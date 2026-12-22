@@ -144,7 +144,10 @@ the project's archive dir:
 The **Postgres** adapter: `dump` runs `pg_dumpall --globals-only` (roles) plus a
 per-database `pg_dump -Fc`, executed through the compose-exec pattern, into
 `upstream/postgres/_backup/`. `restore` establishes roles/globals first, then
-`pg_restore`/`psql` each database into the running instance. `projects/postgres/`
+`pg_restore`/`psql` each database into the running instance. With `PG_SKIP_ROWS`
+in the registry's `env`, the named table is dumped without its rows and comes back
+empty: for data a project promises to delete, which no archive may hold longer.
+`projects/postgres/`
 declares `adapter: postgres` and `exclude: [data]`.
 
 The **MariaDB** adapter targets the official MariaDB image. `dump` writes the
