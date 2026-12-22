@@ -117,18 +117,11 @@ operates on its own repo. Runtime callers invoke the absolute
 
 ### Self-update (`_handle_itsup_update`)
 
-<!-- planned-change:alert-on-failed-deployments -->
-`git reset --hard origin/main` → `uv sync --no-dev` (re-mints the console-script on
-entry-point changes, installs runtime deps from `uv.lock`, prunes to the lock) →
-deploy stacks → `itsup apply` → restart API. Every runtime `itsup` call is the
-absolute `<repo>/.venv/bin/itsup` console-script.
-<!-- change:alert-on-failed-deployments -->
 `git reset --hard origin/main` → `uv sync --no-dev` (re-mints the console-script on
 entry-point changes, installs runtime deps from `uv.lock`, prunes to the lock) →
 `itsup apply` (deploys DNS, proxy, and all upstream projects sequentially) →
 restart API. Every runtime `itsup` call is the absolute `<repo>/.venv/bin/itsup`
 console-script.
-<!-- /planned-change:alert-on-failed-deployments -->
 
 ## Failure modes
 

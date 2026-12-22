@@ -34,15 +34,10 @@ per-context secrets via `get_env_with_secrets` (`lib/data.py:88`).
 3. **Rollout fires only when needed.** A stateless service is rolled out only if
    it was running **before** this deploy (`:252`) **and** either its config hash
    changed (`:257`) **or** the deploy forces its rollout. First-time deploy =
-<!-- planned-change:alert-on-failed-deployments -->
-   plain `up -d`, no rollout. A rollout failure is logged and **does not fail the
-   deploy** (`:264-266`). The proxy deploy forces a `traefik` rollout whenever
-<!-- change:alert-on-failed-deployments -->
    plain `up -d`, no rollout. A rollout failure is logged and recorded while
    remaining stateless services still get their turn; after the loop finishes,
    any failed rollout raises so the deploy and `itsup apply` end as failed naming
    the failed service(s). The proxy deploy forces a `traefik` rollout whenever
-<!-- /planned-change:alert-on-failed-deployments -->
    either its regenerated bind-mounted static config (`proxy/traefik/traefik.yml`)
    or its bind-mounted local CrowdSec plugin release
    (`data/traefik/plugins-local/current`) changed — or differs from the startup
@@ -107,14 +102,10 @@ stopped containers.
   nothing matches, so any failure of the probe itself — an unreachable daemon, a
   missing binary, a permission error — propagates rather than being reported as
   "not running".
-<!-- planned-change:alert-on-failed-deployments -->
-- **Rollout failure** — logged, non-fatal; the `up -d` containers still run.
-<!-- change:alert-on-failed-deployments -->
 - **Rollout failure** — logged and recorded while remaining stateless services
   still get their turn; after the loop finishes, any failed rollout raises so
   the target deploy and `itsup apply` end as failed naming the failed service(s)
   while the previously running containers stay up.
-<!-- /planned-change:alert-on-failed-deployments -->
 - **Any project validation error** — `validate_all` blocks the entire `apply`.
 - **Egress dependency cycle** — `list_projects_topo` falls back to alphabetical
   with a warning; an external `{target}_default` may not exist yet, failing that

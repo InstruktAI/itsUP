@@ -40,15 +40,9 @@ immediately.
 
 | Method/Path | Auth | Reachable from | Behaviour |
 |-------------|------|----------------|-----------|
-<!-- planned-change:alert-on-failed-deployments -->
-| `GET /update-upstream/{project}` | apikey | host loopback, LAN/VPN | Background-deploys one project via `.venv/bin/itsup apply {project}` (`:27-36,84-93`). Unknown project ⇒ logged and ignored. |
-| `GET /update-upstream/{project}/{service}` | apikey | host loopback, LAN/VPN | Same, scoped to one service. |
-| `POST /reconcile` | apikey | host loopback, LAN/VPN | Background full-stack reconcile: pulls the `projects`/`secrets` config repos then runs `itsup apply`; single-flight with trailing-run coalescing (`lib/reconcile.py`). |
-<!-- change:alert-on-failed-deployments -->
 | `GET /update-upstream/{project}` | apikey | host loopback, LAN/VPN | Background-deploys one project via `.venv/bin/itsup apply {project}`. Unknown project ⇒ logged and ignored. Failure composes one alert through `alert.command` naming what failed (non-fatal if alerting fails). |
 | `GET /update-upstream/{project}/{service}` | apikey | host loopback, LAN/VPN | Same, scoped to one service; failure alerts once naming the project/service. |
 | `POST /reconcile` | apikey | host loopback, LAN/VPN | Background full-stack reconcile: pulls the `projects`/`secrets` config repos then runs `itsup apply`; single-flight with trailing-run coalescing (`lib/reconcile.py`). Failure alerts once through `alert.command` naming what failed while preserving any pending trailing run for a config change that arrived mid-run. |
-<!-- /planned-change:alert-on-failed-deployments -->
 | `GET /projects` | apikey | host loopback, LAN/VPN | Returns `list_projects()` (`@cache`d, `:96-100`). |
 | `GET /redirect?url=` | none | internet | 307-redirects, but **only** `message://` / `imessage://` schemes; rejects other schemes or whitespace (`:103-116`). Consumer: OtoMo (`lib/deep_links.py`) wraps iMessage deep links in this endpoint so Telegram renders them as clickable https links. |
 <!-- planned:lsrules-upload-endpoint -->
@@ -120,13 +114,6 @@ API-key endpoints.
 
 ### Self-update (`project == "itsUP"`)
 
-<!-- planned-change:alert-on-failed-deployments -->
-`GET /update-upstream/itsUP` triggers `_handle_itsup_update` (`:39-66`): in
-`PYTHON_ENV=production` it **`git fetch origin main` + `git reset --hard
-origin/main`** (destructive — discards local changes to the itsUP checkout),
-then redeploys DNS + proxy stacks (`smart_deploy`) and `.venv/bin/itsup apply` (all
-projects), then restarts the API. This is the unattended self-update path.
-<!-- change:alert-on-failed-deployments -->
 `GET /update-upstream/itsUP` triggers `_handle_itsup_update`: in
 `PYTHON_ENV=production` it **`git fetch origin main` + `git reset --hard
 origin/main`** (destructive — discards local changes to the itsUP checkout),
@@ -135,7 +122,6 @@ all upstream projects sequentially, collecting failures so every target gets its
 turn), and then restarts the API. A deployment or genuine restart failure alerts
 once through `alert.command`, while the expected `SIGTERM` during the API's own
 restart produces no alert. This is the unattended self-update path.
-<!-- /planned-change:alert-on-failed-deployments -->
 
 After the dependency sync — on Linux only, where the container host runs — the
 self-update **detects** whether the delivery left the host's installed systemd

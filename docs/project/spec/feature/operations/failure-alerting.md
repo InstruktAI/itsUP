@@ -1,8 +1,11 @@
 ---
-description: Acceptance scenarios for itsUP's transport-agnostic ops failure alerting
-  — the supervisor failure hook that announces a failed unit exactly once through
-  an operator-configured command, the clean no-op when no command is configured, and
-  the deadman assertion that catches a nightly apply that never succeeded.
+description: Acceptance scenarios for itsUP's transport-agnostic ops failure alerting — the supervisor failure hook that announces a failed unit exactly once through an operator-configured command, the clean no-op when no command is configured, and the deadman assertion that catches a nightly apply that never succeeded.
+binding_reservations:
+  UC-OFA7: alert-on-failed-deployments
+  UC-OFA8: alert-on-failed-deployments
+  UC-OFA9: alert-on-failed-deployments
+  UC-OFA10: alert-on-failed-deployments
+  UC-OFA11: alert-on-failed-deployments
 ---
 
 # Failure Alerting — Spec
@@ -20,11 +23,6 @@ The failure hook cannot see the failure class where the unit never ran at all �
 masked unit, or a timer that never fired. A deadman assertion covers that class by
 asserting the age of the last successful nightly apply.
 
-<!-- planned-change:alert-on-failed-deployments -->
-Alerting is a Linux/systemd capability. The configuration surface and the alert
-command contract are specified in `project/itsup/spec/itsup-config`; the operations it
-covers are listed in `project/itsup/spec/runtime-operations`.
-<!-- change:alert-on-failed-deployments -->
 Supervisor `OnFailure=` hooks and the apply deadman are Linux/systemd
 capabilities; background deployment failures triggered through the management
 API (reconciles and image updates), failed zero-downtime rollouts surfaced
@@ -33,7 +31,6 @@ operator test alerts all use the same single instance-wide `alert.command`.
 Alerting failures never abort a deployment. The configuration surface and the
 alert command contract are specified in `project/itsup/spec/itsup-config`; the
 operations it covers are listed in `project/itsup/spec/runtime-operations`.
-<!-- /planned-change:alert-on-failed-deployments -->
 
 ## Use cases
 
@@ -92,7 +89,6 @@ When the deadman assertion runs
 Then no alert is composed
 ```
 
-<!-- planned:alert-on-failed-deployments -->
 ### UC-OFA7: A failed API deployment alerts once naming what failed
 
 ```gherkin
@@ -137,7 +133,6 @@ When an operator sends a test alert
 Then the configured command runs once with a test alert body
 And a successful test alert clears a previously failed alert status
 ```
-<!-- /planned:alert-on-failed-deployments -->
 
 ## Canonical fields
 
