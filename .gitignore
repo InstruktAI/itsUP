@@ -4,6 +4,8 @@ __pycache__
 .env
 !samples/.env
 .itsup-monitor.env
+.itsup-alert-state.json
+.itsup-alert-state.json.*.tmp
 .itsup-supervision-state
 .itsup-nonlocal-bind-state
 .itsup-nonlocal-bind-state.content

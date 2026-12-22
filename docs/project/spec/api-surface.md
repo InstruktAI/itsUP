@@ -40,9 +40,15 @@ immediately.
 
 | Method/Path | Auth | Reachable from | Behaviour |
 |-------------|------|----------------|-----------|
+<!-- planned-change:alert-on-failed-deployments -->
 | `GET /update-upstream/{project}` | apikey | host loopback, LAN/VPN | Background-deploys one project via `.venv/bin/itsup apply {project}` (`:27-36,84-93`). Unknown project ⇒ logged and ignored. |
 | `GET /update-upstream/{project}/{service}` | apikey | host loopback, LAN/VPN | Same, scoped to one service. |
 | `POST /reconcile` | apikey | host loopback, LAN/VPN | Background full-stack reconcile: pulls the `projects`/`secrets` config repos then runs `itsup apply`; single-flight with trailing-run coalescing (`lib/reconcile.py`). |
+<!-- change:alert-on-failed-deployments -->
+| `GET /update-upstream/{project}` | apikey | host loopback, LAN/VPN | Background-deploys one project via `.venv/bin/itsup apply {project}`. Unknown project ⇒ logged and ignored. Failure composes one alert through `alert.command` naming what failed (non-fatal if alerting fails). |
+| `GET /update-upstream/{project}/{service}` | apikey | host loopback, LAN/VPN | Same, scoped to one service; failure alerts once naming the project/service. |
+| `POST /reconcile` | apikey | host loopback, LAN/VPN | Background full-stack reconcile: pulls the `projects`/`secrets` config repos then runs `itsup apply`; single-flight with trailing-run coalescing (`lib/reconcile.py`). Failure alerts once through `alert.command` naming what failed while preserving any pending trailing run for a config change that arrived mid-run. |
+<!-- /planned-change:alert-on-failed-deployments -->
 | `GET /projects` | apikey | host loopback, LAN/VPN | Returns `list_projects()` (`@cache`d, `:96-100`). |
 | `GET /redirect?url=` | none | internet | 307-redirects, but **only** `message://` / `imessage://` schemes; rejects other schemes or whitespace (`:103-116`). Consumer: OtoMo (`lib/deep_links.py`) wraps iMessage deep links in this endpoint so Telegram renders them as clickable https links. |
 <!-- planned:lsrules-upload-endpoint -->

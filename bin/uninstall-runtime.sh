@@ -537,6 +537,7 @@ case "${PLATFORM}" in
 esac
 
 rm -f "${ITSUP_ROOT}/.itsup-supervision-state"
+rm -f "${ITSUP_ROOT}/.itsup-alert-state.json"
 rm -f "${ITSUP_ROOT}/.itsup-nonlocal-bind-state"
 rm -f "${ITSUP_ROOT}/.itsup-nonlocal-bind-state.content"
 

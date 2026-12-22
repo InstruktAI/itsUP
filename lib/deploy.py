@@ -272,6 +272,7 @@ def smart_deploy(  # pylint: disable=too-many-positional-arguments,too-many-bran
     # Rollout stateless services for zero downtime (only if they were already running)
     if stateless_services:
         logger.info(f"Checking stateless services for rollout: {', '.join(stateless_services)}")
+        failed_rollouts: list[str] = []
 
         for service in stateless_services:
             # Skip if specific service requested and this isn't it
@@ -288,12 +289,16 @@ def smart_deploy(  # pylint: disable=too-many-positional-arguments,too-many-bran
                 logger.info(f"Skipping rollout for {service} (no changes)")
                 continue
 
-            # Perform zero-downtime rollout
+            # Perform zero-downtime rollout; record failures so remaining services
+            # still get their turn before this deploy reports failure.
             try:
                 rollout_service(compose_dir, service, env)
-            except subprocess.CalledProcessError:
-                logger.error(f"Failed to rollout {service}, but continuing...")
-                # Don't fail entire deployment if rollout fails
+            except (subprocess.CalledProcessError, OSError):
+                logger.error("Failed to rollout %s; continuing remaining services", service)
+                failed_rollouts.append(service)
+
+        if failed_rollouts:
+            raise RuntimeError(f"Rollout failed for service(s): {', '.join(failed_rollouts)}")
     else:
         logger.debug(f"No stateless services configured for {compose_dir}")
 

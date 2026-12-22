@@ -8,11 +8,13 @@ interleave. A single uvicorn process serves the API, so an in-process lock is
 sufficient (a file lock would only matter under multiple worker processes).
 """
 
+import os
 import subprocess
 import threading
 
 from instrukt_ai_logging import get_logger
 
+from lib.alerting import RECONCILE_UNIT_IDENTITY, notify_deploy_failure
 from lib.paths import root
 from lib.sync import pull_repos
 
@@ -33,7 +35,24 @@ def _pull_and_apply() -> None:
     # Shell to the CLI so the reconcile reuses apply's validation gate and
     # topological deploy ordering verbatim; there is no single Python entry
     # point that wraps both, and replicating them here would drift from `apply`.
-    subprocess.run([str(root() / ".venv" / "bin" / "itsup"), "apply"], check=True)
+    env = {**os.environ, "ITSUP_ROOT": str(root())}
+    result = subprocess.run(
+        [str(root() / ".venv" / "bin" / "itsup"), "apply"],
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.stdout and result.stdout.strip():
+        logger.info("reconcile apply stdout:\n%s", result.stdout.strip())
+    if result.returncode != 0:
+        stderr = result.stderr.strip() if result.stderr else ""
+        if stderr:
+            logger.error("reconcile apply stderr:\n%s", stderr)
+        detail = stderr or f"itsup apply exited with status {result.returncode}"
+        raise ReconcileError(detail)
+    if result.stderr and result.stderr.strip():
+        logger.info("reconcile apply stderr:\n%s", result.stderr.strip())
 
 
 class _Reconciler:
@@ -41,7 +60,8 @@ class _Reconciler:
 
     Only one reconcile runs at a time. A trigger that arrives mid-run sets a
     dirty flag instead of starting a second run; the active run loops once more
-    when it sees the flag, so the latest commit is never skipped.
+    when it sees the flag, even if the current pass failed, so the latest
+    commit is never skipped.
     """
 
     def __init__(self) -> None:
@@ -57,23 +77,34 @@ class _Reconciler:
                 return
             self._running = True
 
+        last_error: Exception | None = None
         try:
             while True:
                 with self._lock:
                     self._dirty = False
                 logger.info("reconcile: pulling config repos and applying")
-                _pull_and_apply()
-                logger.debug("reconcile complete")
+                try:
+                    _pull_and_apply()
+                    logger.debug("reconcile complete")
+                    last_error = None
+                except Exception as exc:  # pylint: disable=broad-exception-caught
+                    logger.error("reconcile failed: %s", exc)
+                    notify_deploy_failure("reconcile", str(exc), unit_identity=RECONCILE_UNIT_IDENTITY)
+                    last_error = exc
+
                 with self._lock:
                     if not self._dirty:
                         self._running = False
-                        return
+                        break
                 logger.info("config changed during reconcile; running once more")
-        except Exception:
+        except BaseException:
             with self._lock:
                 self._running = False
                 self._dirty = False
             raise
+
+        if last_error is not None:
+            raise last_error
 
 
 _reconciler = _Reconciler()

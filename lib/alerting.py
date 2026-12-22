@@ -5,12 +5,17 @@ transport (see `project/spec/itsup-config#alert-command`). This module never
 names a transport and never writes a resolved secret to any diagnostic.
 """
 
+import json
 import os
 import re
 import shlex
+import shutil
 import subprocess
+import tempfile
 import time
+from collections.abc import Callable
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
 from typing import Any
@@ -18,20 +23,27 @@ from typing import Any
 from instrukt_ai_logging import get_logger
 
 from lib.data import load_itsup_config, load_secrets
+from lib.paths import root
 
 logger = get_logger(f"itsup.{__name__}")
 
 JOURNAL_LINES = 20
 JOURNAL_TIMEOUT_SECONDS = 10
 DISPATCH_TIMEOUT_SECONDS = 30
+DEPLOY_DETAIL_MAX_LINES = 20
 
 DEADMAN_WINDOW_SECONDS = 26 * 60 * 60  # 03:00 cadence plus two hours slack
 APPLY_STAMP_FILENAME = "apply-success"
 DEADMAN_MARKER_FILENAME = "deadman-alerted"
+ALERT_STATE_FILENAME = ".itsup-alert-state.json"
 DEADMAN_UNIT_IDENTITY = "itsup-apply-deadman"
 DRIFT_UNIT_IDENTITY = "itsup-unit-drift"
+RECONCILE_UNIT_IDENTITY = "itsup-reconcile"
+UPDATE_UNIT_IDENTITY_PREFIX = "itsup-update-"
+TEST_UNIT_IDENTITY = "itsup-alert-test"
 DRIFT_UNITS_FLAG = "--drift-units"
 DRIFT_UNITS_CSV_SEPARATOR = ","
+TEST_ALERT_FLAG = "--test"
 
 DRIFT_ALERT_SUPPRESSED_DETAIL = "alert.command not configured; suppressing drift alert for {units}"
 DRIFT_UNIT_LIST_DISPLAY_SEPARATOR = ", "
@@ -41,6 +53,7 @@ DRIFT_BODY_TEMPLATE = (
 )
 DRIFT_BODY_UNIT_BULLET = "  - {unit}"
 DRIFT_BODY_UNIT_SEPARATOR = "\n"
+TEST_ALERT_BODY = "itsUP alert: test alert\n\nManual test alert sent to verify the configured alert.command route."
 
 DEFAULT_STATE_DIRECTORY = Path("/var/lib/itsup")
 DEFAULT_RUNTIME_DIRECTORY = Path("/run/itsup")
@@ -62,6 +75,14 @@ class AlertStatus(StrEnum):
     SUPPRESSED_REPEAT = "suppressed_repeat"  # deadman only: already alerted for this stale period
 
 
+class AlertHealthStatus(StrEnum):
+    """Read-only health classification for `make status`."""
+
+    OK = "ok"
+    UNCONFIGURED = "unconfigured"
+    FAILED = "failed"
+
+
 @dataclass(frozen=True)
 class AlertOutcome:
     """Result of a send-alert or deadman-assertion attempt.
@@ -74,19 +95,22 @@ class AlertOutcome:
     detail: str
 
 
+@dataclass(frozen=True)
+class AlertHealth:
+    """Read-only status of the configured alert command and last attempt."""
+
+    status: AlertHealthStatus
+    detail: str
+
+
 def send_alert(unit: str) -> AlertOutcome:
     """Compose and dispatch an alert for a unit that just entered `failed`."""
-    config = load_itsup_config()
-    argv_template = _resolve_command_template(config)
-    if argv_template is None:
-        return AlertOutcome(
-            status=AlertStatus.SUPPRESSED,
-            detail=f"alert.command not configured; suppressing alert for {unit}",
-        )
-
-    secrets = load_secrets(None)
-    body = _compose_unit_body(unit)
-    return _dispatch(argv_template, secrets, unit_identity=unit, body=body)
+    return _resolve_and_dispatch(
+        load_itsup_config(),
+        unit_identity=unit,
+        body_factory=lambda: _compose_unit_body(unit),
+        suppressed_detail=f"alert.command not configured; suppressing alert for {unit}",
+    )
 
 
 def check_deadman() -> AlertOutcome:
@@ -120,32 +144,151 @@ def check_deadman() -> AlertOutcome:
 
     detail_suffix = f"(age={_format_duration(age)}, window={_format_duration(DEADMAN_WINDOW_SECONDS)})"
 
-    config = load_itsup_config()
-    argv_template = _resolve_command_template(config)
-    if argv_template is None:
-        return AlertOutcome(
-            status=AlertStatus.SUPPRESSED,
-            detail=f"alert.command not configured; suppressing deadman alert {detail_suffix}",
-        )
-
-    secrets = load_secrets(None)
-    body = _compose_deadman_body(age)
-    return _dispatch(argv_template, secrets, unit_identity=DEADMAN_UNIT_IDENTITY, body=body)
+    return _resolve_and_dispatch(
+        load_itsup_config(),
+        unit_identity=DEADMAN_UNIT_IDENTITY,
+        body_factory=lambda: _compose_deadman_body(age),
+        suppressed_detail=f"alert.command not configured; suppressing deadman alert {detail_suffix}",
+    )
 
 
 def send_drift_alert(units: list[str]) -> AlertOutcome:
     """Compose and dispatch an alert for units drifted from their delivered templates."""
+    return _resolve_and_dispatch(
+        load_itsup_config(),
+        unit_identity=DRIFT_UNIT_IDENTITY,
+        body_factory=lambda: _compose_drift_body(units),
+        suppressed_detail=DRIFT_ALERT_SUPPRESSED_DETAIL.format(units=DRIFT_UNIT_LIST_DISPLAY_SEPARATOR.join(units)),
+    )
+
+
+def send_deploy_alert(operation: str, detail: str, *, unit_identity: str) -> AlertOutcome:
+    """Compose and dispatch an alert for a failed background reconcile or update."""
+    return _resolve_and_dispatch(
+        load_itsup_config(),
+        unit_identity=unit_identity,
+        body_factory=lambda: _compose_deploy_body(operation, detail),
+        suppressed_detail=f"alert.command not configured; suppressing deployment alert for {operation}",
+    )
+
+
+def send_test_alert() -> AlertOutcome:
+    """Send one explicit test alert through the configured `alert.command`.
+
+    Unlike failure hooks, an unconfigured `alert.command` returns FAILED so an
+    operator testing their alert route never mistakes silence for delivery.
+    """
     config = load_itsup_config()
-    argv_template = _resolve_command_template(config)
+    try:
+        argv_template = _resolve_command_template(config)
+    except AlertConfigError as exc:
+        _record_alert_attempt(AlertStatus.FAILED, unit_identity=TEST_UNIT_IDENTITY, detail=str(exc))
+        raise
+
     if argv_template is None:
         return AlertOutcome(
-            status=AlertStatus.SUPPRESSED,
-            detail=DRIFT_ALERT_SUPPRESSED_DETAIL.format(units=DRIFT_UNIT_LIST_DISPLAY_SEPARATOR.join(units)),
+            status=AlertStatus.FAILED,
+            detail="alert.command is not configured; cannot send test alert",
         )
 
     secrets = load_secrets(None)
-    body = _compose_drift_body(units)
-    return _dispatch(argv_template, secrets, unit_identity=DRIFT_UNIT_IDENTITY, body=body)
+    return _dispatch(argv_template, secrets, unit_identity=TEST_UNIT_IDENTITY, body=TEST_ALERT_BODY)
+
+
+def notify_deploy_failure(operation: str, detail: str, *, unit_identity: str) -> None:
+    """Best-effort deployment failure alert. Never raises or aborts a deploy."""
+    try:
+        outcome = send_deploy_alert(operation, detail, unit_identity=unit_identity)
+        if outcome.status == AlertStatus.FAILED:
+            logger.error("alert: %s", outcome.detail)
+        else:
+            logger.info("alert: %s", outcome.detail)
+    except AlertConfigError as exc:
+        logger.error("alert: %s", exc)
+    except Exception as exc:  # pylint: disable=broad-exception-caught
+        logger.warning("alert: failed to dispatch deployment alert for %s: %s", operation, exc)
+
+
+def check_alert_health() -> AlertHealth:
+    """Evaluate `alert.command` runnability and the last alert attempt outcome.
+
+    Never emits a resolved secret value in its diagnostic text.
+    """
+    try:
+        argv_template = _resolve_command_template(load_itsup_config())
+    except AlertConfigError as exc:
+        return AlertHealth(status=AlertHealthStatus.FAILED, detail=str(exc))
+
+    if argv_template is None:
+        return AlertHealth(
+            status=AlertHealthStatus.UNCONFIGURED,
+            detail="alert.command is not configured; failure alerts will be suppressed",
+        )
+
+    secrets = load_secrets(None)
+    try:
+        argv = [_resolve_token(token, secrets) for token in argv_template]
+    except AlertConfigError as exc:
+        return AlertHealth(status=AlertHealthStatus.FAILED, detail=str(exc))
+
+    display_exe = argv_template[0]
+    if not _command_is_runnable(argv[0]):
+        return AlertHealth(
+            status=AlertHealthStatus.FAILED,
+            detail=f"alert.command executable cannot run ({display_exe})",
+        )
+
+    return _check_last_alert_health(display_exe)
+
+
+def _check_last_alert_health(display_exe: str) -> AlertHealth:
+    """Evaluate the recorded last alert attempt for a runnable alert command."""
+    state_path = _alert_state_path()
+    if not state_path.exists():
+        return AlertHealth(
+            status=AlertHealthStatus.OK,
+            detail=f"alert.command is runnable ({display_exe})",
+        )
+
+    last_state = _read_last_alert_state(state_path)
+    if last_state is None:
+        return AlertHealth(
+            status=AlertHealthStatus.FAILED,
+            detail="last alert attempt state is unreadable",
+        )
+
+    last_status, timestamp, unit, detail = last_state
+    if last_status == AlertStatus.FAILED.value:
+        return AlertHealth(
+            status=AlertHealthStatus.FAILED,
+            detail=f"last alert attempt failed at {timestamp} ({unit}): {detail}",
+        )
+
+    return AlertHealth(
+        status=AlertHealthStatus.OK,
+        detail=f"alert.command is runnable ({display_exe}); last alert sent at {timestamp} ({unit})",
+    )
+
+
+def _resolve_and_dispatch(
+    config: dict[str, Any],
+    *,
+    unit_identity: str,
+    body_factory: Callable[[], str],
+    suppressed_detail: str,
+) -> AlertOutcome:
+    try:
+        argv_template = _resolve_command_template(config)
+    except AlertConfigError as exc:
+        _record_alert_attempt(AlertStatus.FAILED, unit_identity=unit_identity, detail=str(exc))
+        raise
+
+    if argv_template is None:
+        return AlertOutcome(status=AlertStatus.SUPPRESSED, detail=suppressed_detail)
+
+    secrets = load_secrets(None)
+    body = body_factory()
+    return _dispatch(argv_template, secrets, unit_identity=unit_identity, body=body)
 
 
 def _resolve_command_template(config: dict[str, Any]) -> list[str] | None:
@@ -194,13 +337,90 @@ def _resolve_token(token: str, secrets: dict[str, str]) -> str:
     return _PLACEHOLDER_RE.sub(_replace, token)
 
 
+def _command_is_runnable(executable: str) -> bool:
+    """Return True when `executable` resolves to an existing executable file."""
+    if os.sep in executable or (os.altsep is not None and os.altsep in executable):
+        candidate = Path(executable)
+        if not candidate.is_absolute():
+            candidate = root() / candidate
+        return candidate.is_file() and os.access(candidate, os.X_OK)
+    return shutil.which(executable) is not None
+
+
+def _alert_state_path() -> Path:
+    """Host-local record of the last alert delivery attempt."""
+    return root() / ALERT_STATE_FILENAME
+
+
+def _record_alert_attempt(status: AlertStatus, *, unit_identity: str, detail: str) -> None:
+    """Atomically record the last alert attempt outcome; best-effort only."""
+    if status not in (AlertStatus.SENT, AlertStatus.FAILED):
+        return
+
+    payload = {
+        "status": status.value,
+        "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "unit": unit_identity,
+        "detail": detail,
+    }
+    state_path = _alert_state_path()
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="w",
+            encoding="utf-8",
+            dir=state_path.parent,
+            prefix=f"{ALERT_STATE_FILENAME}.",
+            suffix=".tmp",
+            delete=False,
+        ) as handle:
+            tmp_path = handle.name
+            json.dump(payload, handle)
+            handle.write("\n")
+        os.replace(tmp_path, state_path)
+    except OSError as exc:
+        logger.warning("alert: failed to record last alert state: %s", exc)
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+def _read_last_alert_state(state_path: Path) -> tuple[str, str, str, str] | None:
+    """Read and validate the recorded last alert attempt, or None if unreadable."""
+    try:
+        raw = json.loads(state_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+
+    if not isinstance(raw, dict):
+        return None
+    status = raw.get("status")
+    timestamp = raw.get("timestamp")
+    unit = raw.get("unit")
+    detail = raw.get("detail")
+    if status not in (AlertStatus.SENT.value, AlertStatus.FAILED.value):
+        return None
+    if not isinstance(timestamp, str) or not timestamp:
+        return None
+    if not isinstance(unit, str) or not unit or not isinstance(detail, str):
+        return None
+    return status, timestamp, unit, detail
+
+
 def _dispatch(argv_template: list[str], secrets: dict[str, str], *, unit_identity: str, body: str) -> AlertOutcome:
     """Resolve placeholders and run the operator's command, body on stdin.
 
     Never reports a resolved value, in any argument position — only the
     `alert.command` key's pre-resolution executable token and the exit code.
     """
-    argv = [_resolve_token(token, secrets) for token in argv_template]
+    try:
+        argv = [_resolve_token(token, secrets) for token in argv_template]
+    except AlertConfigError as exc:
+        _record_alert_attempt(AlertStatus.FAILED, unit_identity=unit_identity, detail=str(exc))
+        raise
+
     env = {**os.environ, "ITSUP_ALERT_UNIT": unit_identity}
 
     try:
@@ -218,18 +438,24 @@ def _dispatch(argv_template: list[str], secrets: dict[str, str], *, unit_identit
             timeout=DISPATCH_TIMEOUT_SECONDS,
         )
     except (OSError, subprocess.TimeoutExpired):
-        return AlertOutcome(
+        outcome = AlertOutcome(
             status=AlertStatus.FAILED,
             detail=f"alert.command ({argv_template[0]}) failed to execute",
         )
+        _record_alert_attempt(AlertStatus.FAILED, unit_identity=unit_identity, detail=outcome.detail)
+        return outcome
 
     if result.returncode != 0:
-        return AlertOutcome(
+        outcome = AlertOutcome(
             status=AlertStatus.FAILED,
             detail=f"alert.command ({argv_template[0]}) exited with status {result.returncode}",
         )
+        _record_alert_attempt(AlertStatus.FAILED, unit_identity=unit_identity, detail=outcome.detail)
+        return outcome
 
-    return AlertOutcome(status=AlertStatus.SENT, detail=f"alert dispatched for {unit_identity}")
+    outcome = AlertOutcome(status=AlertStatus.SENT, detail=f"alert dispatched for {unit_identity}")
+    _record_alert_attempt(AlertStatus.SENT, unit_identity=unit_identity, detail=outcome.detail)
+    return outcome
 
 
 def _read_journal(unit: str) -> tuple[str, bool]:
@@ -275,6 +501,15 @@ def _compose_unit_body(unit: str) -> str:
 def _compose_drift_body(units: list[str]) -> str:
     unit_lines = DRIFT_BODY_UNIT_SEPARATOR.join(DRIFT_BODY_UNIT_BULLET.format(unit=unit) for unit in units)
     return DRIFT_BODY_TEMPLATE.format(count=len(units), units=unit_lines)
+
+
+def _compose_deploy_body(operation: str, detail: str) -> str:
+    lines = [f"itsUP alert: {operation} failed"]
+    cleaned = detail.strip()
+    if cleaned:
+        lines.append("")
+        lines.extend(cleaned.splitlines()[-DEPLOY_DETAIL_MAX_LINES:])
+    return "\n".join(lines)
 
 
 def _compose_deadman_body(age_seconds: float) -> str:

@@ -20,9 +20,20 @@ The failure hook cannot see the failure class where the unit never ran at all â€
 masked unit, or a timer that never fired. A deadman assertion covers that class by
 asserting the age of the last successful nightly apply.
 
+<!-- planned-change:alert-on-failed-deployments -->
 Alerting is a Linux/systemd capability. The configuration surface and the alert
 command contract are specified in `project/itsup/spec/itsup-config`; the operations it
 covers are listed in `project/itsup/spec/runtime-operations`.
+<!-- change:alert-on-failed-deployments -->
+Supervisor `OnFailure=` hooks and the apply deadman are Linux/systemd
+capabilities; background deployment failures triggered through the management
+API (reconciles and image updates), failed zero-downtime rollouts surfaced
+through apply, host runtime status checks of the alert route, and explicit
+operator test alerts all use the same single instance-wide `alert.command`.
+Alerting failures never abort a deployment. The configuration surface and the
+alert command contract are specified in `project/itsup/spec/itsup-config`; the
+operations it covers are listed in `project/itsup/spec/runtime-operations`.
+<!-- /planned-change:alert-on-failed-deployments -->
 
 ## Use cases
 
@@ -80,6 +91,53 @@ Given the recorded last successful nightly apply is within the expected window
 When the deadman assertion runs
 Then no alert is composed
 ```
+
+<!-- planned:alert-on-failed-deployments -->
+### UC-OFA7: A failed API deployment alerts once naming what failed
+
+```gherkin
+Given an alert command is configured
+When a reconcile or image update started through the management API fails
+Then the configured command runs once
+And the alert body names what failed
+And a failure of the alert command does not abort or suppress deployment work
+```
+
+### UC-OFA8: A config change arriving during a failing reconcile still runs
+
+```gherkin
+Given a reconcile is in progress and will fail
+When another configuration change trigger arrives before that reconcile finishes
+Then the failed reconcile alerts once
+And a follow-up reconcile still runs for the newer configuration
+```
+
+### UC-OFA9: A failed zero-downtime rollout fails the apply after remaining services run
+
+```gherkin
+Given an apply updates multiple services and one zero-downtime rollout fails
+When the apply completes its pass
+Then every remaining service still gets its update attempt
+And the apply ends as failed naming the failed service
+```
+
+### UC-OFA10: Host runtime status fails when the alert route is broken
+
+```gherkin
+Given an alert command is configured
+When the configured command cannot run or the last alert attempt failed
+Then host runtime status reports a failure for alerting
+```
+
+### UC-OFA11: An operator sends one test alert to verify the alert route
+
+```gherkin
+Given a runnable alert command is configured
+When an operator sends a test alert
+Then the configured command runs once with a test alert body
+And a successful test alert clears a previously failed alert status
+```
+<!-- /planned:alert-on-failed-deployments -->
 
 ## Canonical fields
 
