@@ -416,24 +416,12 @@ def _redaction_candidates(resolved_secrets: tuple[str, ...]) -> list[str]:
     """Build deduplicated longest-first secret forms for single-pass redaction."""
     candidates: set[str] = set()
     for secret in resolved_secrets:
-        if not secret:
-            continue
         normalized = _normalize_single_line(secret)
         if normalized:
             candidates.add(normalized)
-        if "\n" in secret or "\r" in secret:
-            for line in secret.splitlines():
-                line_norm = _normalize_single_line(line)
-                if line_norm:
-                    candidates.add(line_norm)
-        for encoded in (quote(secret, safe=""), quote(secret), quote_plus(secret)):
-            if encoded:
-                candidates.add(encoded)
-        stripped = secret.strip()
-        if stripped and stripped != secret:
-            for encoded in (quote(stripped, safe=""), quote(stripped), quote_plus(stripped)):
-                if encoded:
-                    candidates.add(encoded)
+        candidates.add(quote(secret, safe=""))
+        candidates.add(quote(secret))
+        candidates.add(quote_plus(secret))
     return sorted(candidates, key=len, reverse=True)
 
 
