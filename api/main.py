@@ -2,6 +2,7 @@
 import os
 import platform
 import shutil
+import signal
 import subprocess
 import sys
 from functools import cache
@@ -235,14 +236,38 @@ def _handle_itsup_update() -> None:
         # Apply all upstream project changes
         logger.info("Deploying all upstream projects...")
         _run_itsup_apply(env)
-
-        # Restart API to pick up new code
-        logger.info("Restarting API server")
-        supervisor.restart(Unit.API)
-
     except Exception as e:
         detail = _failure_detail(e)
         logger.error("✗ Failed to update itsUP: %s", detail)
+        notify_deploy_failure(
+            "itsUP self-update",
+            detail,
+            unit_identity=f"{UPDATE_UNIT_IDENTITY_PREFIX}itsUP",
+        )
+        raise
+
+    # Restart API to pick up new code. Under systemd (KillMode=control-group)
+    # and launchd (kickstart -k), restarting this unit sends SIGTERM to the
+    # restart subprocess itself; that signal means the restart took effect, not
+    # a self-update failure.
+    try:
+        logger.info("Restarting API server")
+        supervisor.restart(Unit.API)
+    except subprocess.CalledProcessError as e:
+        if e.returncode == -signal.SIGTERM:
+            logger.info("API restart signal received; supervisor is replacing this process")
+            return
+        detail = _failure_detail(e)
+        logger.error("✗ Failed to restart API after self-update: %s", detail)
+        notify_deploy_failure(
+            "itsUP self-update",
+            detail,
+            unit_identity=f"{UPDATE_UNIT_IDENTITY_PREFIX}itsUP",
+        )
+        raise
+    except Exception as e:
+        detail = _failure_detail(e)
+        logger.error("✗ Failed to restart API after self-update: %s", detail)
         notify_deploy_failure(
             "itsUP self-update",
             detail,
