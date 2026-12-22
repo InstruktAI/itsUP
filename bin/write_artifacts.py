@@ -287,16 +287,15 @@ def write_upstream(project_name: str, reverse_graph: dict[str, list[tuple[str, s
         if ing.dns:
             dns_overrides[ing.service] = ing.dns
 
-    # Snapshot which services declared explicit networks before Phase 1 normalises them.
-    # Phase 2b uses this to preserve default-network sibling reachability for provider services
-    # that did not opt out of the implicit default network.
-    _explicit_networks = {svc for svc, cfg in services.items() if "networks" in cfg}
-
     # Phase 1: Configure service networks and DNS
     for service_name, service_config in services.items():
-        # Initialize networks if not present
-        if "networks" not in service_config:
-            service_config["networks"] = []
+        # Services without an explicit networks declaration belong to Compose's
+        # implicit project-local `default` network. Listing `"default"` here
+        # preserves sibling reachability once Phase 1/2/2b attach additional
+        # networks and prevents emitting an empty `networks: []` list for
+        # isolated services.
+        if not service_config.get("networks"):
+            service_config["networks"] = ["default"]
 
         # Convert dict format to list if needed
         if isinstance(service_config["networks"], dict):
@@ -360,10 +359,6 @@ def write_upstream(project_name: str, reverse_graph: dict[str, list[tuple[str, s
         svc_nets = services[actual_key].get("networks", [])
         if edge_net not in svc_nets:
             svc_nets.append(edge_net)
-            # Preserve sibling reachability: services that didn't opt out of the implicit
-            # default network need it listed explicitly once the networks key is set.
-            if actual_key not in _explicit_networks and "default" not in svc_nets:
-                svc_nets.append("default")
             services[actual_key]["networks"] = svc_nets
 
     # Phase 3: Pin static proxynet IPs.
