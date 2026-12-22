@@ -97,7 +97,6 @@ stopped containers.
 
 ## Failure modes
 
-<!-- planned-change:dns-fallback-off-proxynet -->
 - **Outdated config schema** — `check_schema_version` errors and exits before
   any command runs; operator must `itsup migrate` (see
   `project/itsup/spec/schema-migration`).
@@ -108,33 +107,25 @@ stopped containers.
   nothing matches, so any failure of the probe itself — an unreachable daemon, a
   missing binary, a permission error — propagates rather than being reported as
   "not running".
+<!-- planned-change:alert-on-failed-deployments -->
 - **Rollout failure** — logged, non-fatal; the `up -d` containers still run.
+<!-- change:alert-on-failed-deployments -->
+- **Rollout failure** — logged and recorded while remaining stateless services
+  still get their turn; after the loop finishes, any failed rollout raises so
+  the target deploy and `itsup apply` end as failed naming the failed service(s)
+  while the previously running containers stay up.
+<!-- /planned-change:alert-on-failed-deployments -->
 - **Any project validation error** — `validate_all` blocks the entire `apply`.
 - **Egress dependency cycle** — `list_projects_topo` falls back to alphabetical
   with a warning; an external `{target}_default` may not exist yet, failing that
   project's `up` (see `project/itsup/design/network-segmentation`).
-<!-- change:dns-fallback-off-proxynet -->
-- **Outdated config schema** — `check_schema_version` errors and exits before
-  any command runs; operator must `itsup migrate` (see
-  `project/itsup/spec/schema-migration`).
-- **Image pull failure** — tolerated (`check=False`, `:224`) so local-only
-  images deploy.
-- **Running-state probe failure** — fatal for that target. `service_is_running`
-  reports only what it determined: `docker ps` exits zero with empty output when
-  nothing matches, so any failure of the probe itself — an unreachable daemon, a
-  missing binary, a permission error — propagates rather than being reported as
-  "not running".
-- **Rollout failure** — logged, non-fatal; the `up -d` containers still run.
-- **Any project validation error** — `validate_all` blocks the entire `apply`.
-- **Egress dependency cycle** — `list_projects_topo` falls back to alphabetical
-  with a warning; an external `{target}_default` may not exist yet, failing that
-  project's `up` (see `project/itsup/design/network-segmentation`).
+<!-- planned:dns-fallback-off-proxynet -->
 - **DNS stack on a VM-backed Docker runtime** — the honeypot's resolver is
   published on the proxynet gateway address, which only a host that owns its
   bridges can bind. Under a VM-backed runtime the bridges live inside the virtual
   machine, so the daemon rejects the binding and the DNS stack does not start.
   Such a host is not a supported container host.
-<!-- /planned-change:dns-fallback-off-proxynet -->
+<!-- /planned:dns-fallback-off-proxynet -->
 
 ## See Also
 

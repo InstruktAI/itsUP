@@ -106,6 +106,7 @@ in `project/itsup/spec/secrets-management`.
   (`list_projects_topo()`), prefixed by `dns` then `proxy` — it is **not**
   parallel. It collects failures and exits 1 if any target failed, after
   attempting all of them. (`commands/apply.py:90`)
+<!-- planned-change:alert-on-failed-deployments -->
 - Change detection compares the **live** `docker compose config --hash <service>`
   against the running container's `com.docker.compose.config-hash` label — there
   is **no stored hash file**. Per stateless service, rollout is skipped when the
@@ -113,6 +114,17 @@ in `project/itsup/spec/secrets-management`.
   plain `up -d`, no rollout), or when it is not the `--service` filter target. A
   failed individual rollout is logged and does not fail the deployment.
   (`lib/deploy.py:62`, `lib/deploy.py:257`)
+<!-- change:alert-on-failed-deployments -->
+- Change detection compares the **live** `docker compose config --hash <service>`
+  against the running container's `com.docker.compose.config-hash` label — there
+  is **no stored hash file**. Per stateless service, rollout is skipped when the
+  hash matches, when the service was not running before (first-time deploy gets a
+  plain `up -d`, no rollout), or when it is not the `--service` filter target. A
+  failed individual rollout is logged and recorded while remaining stateless
+  services still get their turn; after the loop finishes, any failed rollout
+  raises so the target deploy fails naming the failed service(s) and `itsup
+  apply` exits 1 after attempting all remaining targets.
+<!-- /planned-change:alert-on-failed-deployments -->
 
 
 ### Host-identity gate (runtime-mutating commands are host-only)
