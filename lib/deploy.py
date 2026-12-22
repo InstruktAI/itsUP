@@ -46,9 +46,6 @@ DOCKER_PS_ARGV_TAIL = ("--format", "{{.Names}}")
 CONTAINER_NAME_FILTER = "name=%s-%s"
 LOCAL_ONLY_PULL_POLICIES = frozenset({"never", "build"})
 ALWAYS_PULL_POLICY = "always"
-SERVICE_REF_PREFIX = "service:"
-CONTAINER_REF_PREFIX = "container:"
-SERVICE_NAMESPACE_KEYS = ("network_mode", "ipc", "pid")
 
 
 @dataclass(frozen=True)
@@ -100,41 +97,6 @@ def _safe_display_image(
     return resolved_image
 
 
-def _extract_service_dependencies(
-    service_cfg: dict[str, Any],  # guard: loose-dict - docker compose JSON output
-    known_services: set[str],
-) -> tuple[str, ...]:
-    """Extract direct service dependencies from a resolved Compose service object."""
-    deps: list[str] = []
-
-    def _add(candidate: str) -> None:
-        if candidate in known_services and candidate not in deps:
-            deps.append(candidate)
-
-    depends_on = service_cfg.get("depends_on")
-    if isinstance(depends_on, dict):
-        for dep in depends_on:
-            _add(str(dep))
-    elif isinstance(depends_on, list):
-        for dep in depends_on:
-            _add(str(dep))
-
-    for field in SERVICE_NAMESPACE_KEYS:
-        val = service_cfg.get(field)
-        if isinstance(val, str) and val.startswith(SERVICE_REF_PREFIX):
-            _add(val[len(SERVICE_REF_PREFIX) :].strip())
-
-    volumes_from = service_cfg.get("volumes_from")
-    if isinstance(volumes_from, list):
-        for entry in volumes_from:
-            if not isinstance(entry, str) or entry.startswith(CONTAINER_REF_PREFIX):
-                continue
-            target = entry[len(SERVICE_REF_PREFIX) :] if entry.startswith(SERVICE_REF_PREFIX) else entry
-            _add(target.split(":", 1)[0].strip())
-
-    return tuple(deps)
-
-
 def _parse_service_spec(
     name: str,
     service_cfg: Any,
@@ -148,13 +110,19 @@ def _parse_service_spec(
     resolved_image = image_val.strip() if isinstance(image_val, str) and image_val.strip() else None
     pull_policy_val = cfg.get("pull_policy")
     pull_policy = pull_policy_val.strip().lower() if isinstance(pull_policy_val, str) else ""
+    depends_on_raw = cfg.get("depends_on")
+    depends_on = (
+        tuple(str(dep) for dep in depends_on_raw if str(dep) in known_services)
+        if isinstance(depends_on_raw, dict)
+        else ()
+    )
     return _ComposeServiceSpec(
         name=name,
         image=resolved_image,
         display_image=_safe_display_image(raw_images.get(name), resolved_image, env),
         has_build=bool(cfg.get("build")),
         pull_policy=pull_policy,
-        depends_on=_extract_service_dependencies(cfg, known_services),
+        depends_on=depends_on,
     )
 
 
