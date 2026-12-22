@@ -9,10 +9,9 @@ tcp:
         version: 2
   routers:
 {%- for p in projects %}
-  {%- for s in p.services %}
-    {%- for i in s.ingress %}
-      {%- set name = p.name ~ '-' ~ s.host.replace('.', '-') ~ '-' ~ i.port %}
-    {{ name }}:
+  {%- for r in p.routes %}
+    {%- set i = r.ingress %}
+    {{ r.name }}:
       entryPoints:
       {%- if i.hostport %}
         - tcp-{{ i.hostport }}
@@ -24,7 +23,11 @@ tcp:
       {%- else %}
       rule: 'HostSNI(`*`)'
       {%- endif %}
-      service: {{ name }}
+      service: {{ r.name }}
+      {%- if i.allow_source_ips %}
+      middlewares:
+        - {{ r.name }}-ipallowlist
+      {%- endif %}
       {%- if i.passthrough %}
       tls:
         passthrough: true
@@ -32,16 +35,14 @@ tcp:
       tls:
         certresolver: letsencrypt
       {%- endif %}
-    {%- endfor %}
   {%- endfor %}
 {%- endfor %}
 
   services:
 {%- for p in projects %}
-  {%- for s in p.services %}
-    {%- for i in s.ingress %}
-      {%- set name = p.name ~ '-' ~ s.host.replace('.', '-') ~ '-' ~ i.port %}
-    {{ name }}:
+  {%- for r in p.routes %}
+    {%- set i = r.ingress %}
+    {{ r.name }}:
       loadBalancer:
         {%- if i.proxyprotocol %}
           {%- if i.proxyprotocol == '1' %}
@@ -51,7 +52,26 @@ tcp:
           {%- endif %}
         {%- endif %}
         servers:
-          - address: {{ s.host }}:{{ i.port }}
-    {%- endfor %}
+          - address: {{ r.host }}:{{ i.port }}
   {%- endfor %}
 {%- endfor %}
+{%- set allowlist_routes = [] %}
+{%- for p in projects %}
+  {%- for r in p.routes %}
+    {%- if r.ingress.allow_source_ips %}
+      {%- set _ = allowlist_routes.append(r) %}
+    {%- endif %}
+  {%- endfor %}
+{%- endfor %}
+{%- if allowlist_routes %}
+
+  middlewares:
+{%- for r in allowlist_routes %}
+    {{ r.name }}-ipallowlist:
+      ipAllowList:
+        sourceRange:
+        {%- for source_ip in r.ingress.allow_source_ips %}
+          - {{ source_ip }}
+        {%- endfor %}
+{%- endfor %}
+{%- endif %}
