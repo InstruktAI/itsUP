@@ -23,7 +23,9 @@ else has a recorded reason and an owner.
 - The `projects/` repository carries a Renovate configuration that extends the
   `renovate/desired-state` preset of the itsUP repository, and the Renovate app
   works on it.
-- You can merge pull requests on that repository and read the container host.
+- You can merge pull requests on that repository.
+- You can read the container host. For the updates that need it, you can also
+  start its backup unit (step 5) and restore data on it (step 8).
 - A nightly round runs as a recurring task whose approved plan names this
   procedure. It starts after the nightly backup has finished. A round carries
   its decisions through GitHub and the task's record, and edits no tracked file.
