@@ -40,8 +40,6 @@ from lib.traefik_plugin import (
 
 logger = get_logger(f"itsup.{__name__}")
 
-# One line per container: the definition and image it runs, and the reference that image came from.
-CONTAINER_IDENTITY_FORMAT = '{{index .Config.Labels "com.docker.compose.config-hash"}} {{.Image}} {{.Config.Image}}'
 LOCAL_ONLY_PULL_POLICIES = frozenset({"never", "build"})
 ALWAYS_PULL_POLICY = "always"
 SUBPROCESS_ERROR_MAX_CHARS = 240
@@ -555,7 +553,9 @@ def service_needs_update(compose_dir: str, service: str, env: Optional[Dict[str,
             logger.info(f"No running containers for {service}")
             return True
 
-        for identity in probe("docker", "inspect", "--format", CONTAINER_IDENTITY_FORMAT, *containers).splitlines():
+        # One line per container: the definition and image it runs, and the reference that image came from.
+        identity_format = '{{index .Config.Labels "com.docker.compose.config-hash"}} {{.Image}} {{.Config.Image}}'
+        for identity in probe("docker", "inspect", "--format", identity_format, *containers).splitlines():
             running_hash, running_image, image_reference = identity.split(" ")
             if running_hash != desired_hash:
                 logger.info(f"{service} config changed: {running_hash[:12]} -> {desired_hash[:12]}")
