@@ -18,6 +18,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from lib.data import (
     BackupConfig,
+    SecretsUnreadableError,
     get_backup_adapter_env,
     load_project_backup_config,
     load_secrets,
@@ -164,9 +165,14 @@ def build_s3_client() -> tuple[Any, str]:
     """Build an S3 client + bucket from infra secrets (shared by backup/restore).
 
     Loads the AWS settings per-context via load_secrets() — the single boto3
-    access pattern. Exits with a clear error when required secrets are missing.
+    access pattern. Exits with a clear error when required secrets are missing
+    or cannot be read.
     """
-    secrets = load_secrets()
+    try:
+        secrets = load_secrets()
+    except SecretsUnreadableError as e:
+        print(f"Error: {e}")
+        sys.exit(1)
 
     required_secrets = [
         "AWS_ACCESS_KEY_ID",

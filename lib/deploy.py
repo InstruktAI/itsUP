@@ -891,7 +891,7 @@ def deploy_upstream_project(project: str, service: Optional[str] = None) -> None
             subprocess.run(
                 ["docker", "compose", "down"],
                 cwd=compose_dir,
-                env=get_env_with_secrets(project),
+                env=get_env_with_secrets(project, allow_unreadable=True),
                 check=True,
                 capture_output=True,
                 text=True,

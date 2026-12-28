@@ -31,6 +31,7 @@ sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")
 
 from bin.backup import DB_FILE, VALIDATED_PREFIX, build_s3_client
 from lib.data import (
+    SecretsUnreadableError,
     get_backup_adapter_env,
     load_project_backup_config,
     resolve_backup_adapter,
@@ -128,6 +129,11 @@ def restore_project(staging: Path, project: str) -> None:
         if not backup_src.is_dir():
             print(f"Error: archive has no dump at upstream/{project}/_backup", file=sys.stderr)
             sys.exit(1)
+        try:
+            env = get_backup_adapter_env(project, config)
+        except SecretsUnreadableError as e:
+            print(f"Error: {e}", file=sys.stderr)
+            sys.exit(1)
         dest_backup = dest / "_backup"
         dest.mkdir(parents=True, exist_ok=True)
         if dest_backup.exists():
@@ -136,7 +142,7 @@ def restore_project(staging: Path, project: str) -> None:
         print(f"Restoring '{project}' into the running instance via adapter '{config.adapter}'")
         subprocess.run(
             [str(adapter), "restore", str(dest)],
-            env=get_backup_adapter_env(project, config),
+            env=env,
             check=True,
         )
     else:

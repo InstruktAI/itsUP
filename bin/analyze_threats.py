@@ -28,7 +28,7 @@ REPORTS_DIR = os.path.join(PROJECT_ROOT, "reports")
 OUTPUT_CSV = os.path.join(REPORTS_DIR, "potential_threat_actors.csv")
 
 # Load API key from secrets (optional for threat analysis)
-secrets = load_secrets()
+secrets = load_secrets(allow_unreadable=True)
 ABUSEIPDB_API_KEY = secrets.get("ABUSEIPDB_API_KEY", "")
 
 # Global flag for cancellation
