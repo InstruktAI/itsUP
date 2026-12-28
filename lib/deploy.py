@@ -464,14 +464,17 @@ def _converge_services(
     """Roll out the services that can be replaced live and let Compose update the rest.
 
     ``docker compose up`` recreates a changed service in place, also when it is
-    only a dependency of a service named. So Compose never meets a service that
-    still has to be rolled out: the services that depend on one follow after its
-    rollout, and are deferred when that failed. Leaving the dependency out with
-    ``--no-deps`` is no alternative, because ``depends_on`` is part of the config
-    hash.
+    only a dependency of a service named. So every service gets its turn after
+    the ones it depends on: Compose then never meets a changed service that still
+    has to be rolled out. A service that depends on a failed rollout is deferred.
+    Leaving the dependency out with ``--no-deps`` is no alternative, because
+    ``depends_on`` is part of the config hash.
+
+    Services without a rollout are collected for one ``up``, because each ``up``
+    also starts the finished one-shot services it depends on again.
 
     A service that runs with another number of containers than it declares goes
-    through Compose, which restores the number.
+    through Compose first, which restores the number.
     """
     failures = _ConvergeFailures()
     compose_dir = str(compose_path.parent)
@@ -483,18 +486,21 @@ def _converge_services(
         failures.probe_error = str(exc)
         return failures
 
-    held_back = {svc for svc in replaceable if running[svc] == all_specs[svc].replacement.replicas}
-    dependents = list(_find_blocked_dependents(services, all_specs, held_back))
+    collected: list[str] = []
     try:
-        _compose_up(compose_path, [svc for svc in services if svc not in held_back and svc not in dependents], env)
-        failures.failed_rollouts = _rollout_changed_services(
-            compose_dir, [svc for svc in replaceable if running[svc]], force_rollout, env
-        )
-        failures.deferred = _find_blocked_dependents(dependents, all_specs, set(failures.failed_rollouts))
-        # One at a time: Compose may recreate everything between two services it updates together.
-        for service in dependents:
-            if service not in failures.deferred:
-                _compose_up(compose_path, [service], env)
+        for service in services:
+            blocked = _find_blocked_dependents([service], all_specs, set(failures.failed_rollouts))
+            if blocked:
+                failures.deferred.update(blocked)
+                continue
+            if running.get(service) != all_specs[service].replacement.replicas:
+                collected.append(service)
+            if running.get(service):
+                _compose_up(compose_path, collected, env)
+                collected = []
+                if not _rollout_if_changed(compose_dir, service, service in force_rollout, env):
+                    failures.failed_rollouts.append(service)
+        _compose_up(compose_path, collected, env)
     except (subprocess.CalledProcessError, OSError) as exc:
         failures.up_error = str(exc)
     return failures
@@ -597,24 +603,17 @@ def rollout_service(compose_dir: str, service: str, env: Optional[Dict[str, str]
         raise
 
 
-def _rollout_changed_services(
-    compose_dir: str,
-    services: list[str],
-    force_rollout: set[str],
-    env: Optional[Dict[str, str]],
-) -> list[str]:
-    """Roll out changed or forced services and return the list of services whose rollout failed."""
-    failed_rollouts: list[str] = []
-    for service in services:
-        if service not in force_rollout and not service_needs_update(compose_dir, service, env):
-            logger.info(f"Skipping rollout for {service} (no changes)")
-            continue
-        try:
-            rollout_service(compose_dir, service, env)
-        except (subprocess.CalledProcessError, OSError):
-            logger.error("Failed to rollout %s; continuing remaining services", service)
-            failed_rollouts.append(service)
-    return failed_rollouts
+def _rollout_if_changed(compose_dir: str, service: str, forced: bool, env: Optional[Dict[str, str]]) -> bool:
+    """Roll out a service when it changed or the rollout is forced; return False when that failed."""
+    if not forced and not service_needs_update(compose_dir, service, env):
+        logger.info(f"Skipping rollout for {service} (no changes)")
+        return True
+    try:
+        rollout_service(compose_dir, service, env)
+    except (subprocess.CalledProcessError, OSError):
+        logger.error("Failed to rollout %s; continuing remaining services", service)
+        return False
+    return True
 
 
 def smart_deploy(  # pylint: disable=too-many-positional-arguments  # Public deploy API mirrors compose inputs.
@@ -633,12 +632,11 @@ def smart_deploy(  # pylint: disable=too-many-positional-arguments  # Public dep
     2. Select the services to converge: the eligible ones and their dependencies
        (keeping pull-failed services that already have a usable local image,
        while excluding only unstartable services and their transitive dependents)
-    3. Hold back the running stateless services that can run twice, and start or
-       update the others with docker compose up -d
-    4. For each service held back: roll it out with zero downtime if its config or
-       image changed or the rollout is forced, otherwise leave it alone
-    5. Start or update the services that depend on a service held back
-    6. Raise one aggregated error if any pull, probe, start, or rollout failed
+    3. Go through them in dependency order. A running stateless service that can
+       run twice is rolled out with zero downtime if its config or image changed
+       or the rollout is forced, and otherwise left alone. The others are started
+       or updated with docker compose up -d
+    4. Raise one aggregated error if any pull, probe, start, or rollout failed
 
     Args:
         compose_dir: Directory containing docker-compose.yml

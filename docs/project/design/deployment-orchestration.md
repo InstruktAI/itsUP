@@ -64,8 +64,9 @@ per-context secrets via `get_env_with_secrets` (`lib/data.py:88`).
    only a dependency of the service named. A replaceable service that was running
    before the deploy is therefore held back from it. It is rolled out when
    invariant 4 finds a change or the deploy forces it. Otherwise it is left
-   alone, also when a service it depends on was recreated. Services that depend
-   on a service held back follow after its rollout.
+   alone, also when a service it depends on was recreated. Services take their
+   turn in dependency order, so one that depends on a service held back follows
+   after its rollout.
 
    Compose starts and updates every other service: those with volumes, those that
    were not running, and stateless services of which only one container can exist.
@@ -73,7 +74,7 @@ per-context secrets via `get_env_with_secrets` (`lib/data.py:88`).
    a `container_name`, a published host port, or a tie to another service through
    `depends_on` with `restart: true`. Compose resolves a shared network, IPC or
    PID namespace to that same flag. A service that runs with another number of
-   containers than it declares goes through Compose too, which restores the
+   containers than it declares goes through Compose first, which restores the
    number and may recreate a container in place.
 
    A rollout failure is logged and recorded while the remaining services still
@@ -128,10 +129,9 @@ raise aggregated failure if any pull, probe, start, or rollout failed).
 <!-- change:fix-stateless-rollout-after-image-change -->
 Validate gate → for each target in dependency order, `deploy_*` →
 `smart_deploy` (resolve Compose config → per-service registry pull → find the
-running replaceable services → `up -d` for the start-eligible services that need
-none of them → roll out each replaceable service that changed, dependencies
-first → `up -d` for the services that depend on them → raise aggregated failure
-if any pull, probe, start, or rollout failed).
+running replaceable services → for the start-eligible services in dependency
+order: roll out a replaceable service that changed, `up -d` for the others →
+raise aggregated failure if any pull, probe, start, or rollout failed).
 <!-- /planned-change:fix-stateless-rollout-after-image-change -->
 
 ### `itsup run` — orchestrated boot
