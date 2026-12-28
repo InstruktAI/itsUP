@@ -562,7 +562,7 @@ def service_needs_update(compose_dir: str, service: str, env: Optional[Dict[str,
                 return True
             desired_image = probe("docker", "image", "inspect", "--format", "{{.Id}}", image_reference)
             if running_image != desired_image:
-                logger.info(f"{service} image changed: {running_image[:19]} -> {desired_image[:19]}")
+                logger.info(f"{service} image changed: {running_image} -> {desired_image}")
                 return True
     except (subprocess.CalledProcessError, OSError, ValueError) as exc:
         logger.warning(f"Error checking {service} update status: {exc}")
