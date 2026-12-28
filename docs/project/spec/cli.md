@@ -112,6 +112,7 @@ in `project/itsup/spec/secrets-management`.
   built and declared local-only services skip remote pulls, while a failed
   registry-backed pull fails that target naming the service, unexpanded image,
   and redacted cause after remaining services and targets have had their turn.
+<!-- planned-change:fix-stateless-rollout-after-image-change -->
 - Change detection compares the **live** `docker compose config --hash <service>`
   against the running container's `com.docker.compose.config-hash` label — there
   is **no stored hash file**. Per eligible stateless service, rollout is
@@ -122,6 +123,18 @@ in `project/itsup/spec/secrets-management`.
   loop finishes, any pull or rollout failure raises so the target deploy fails
   naming the failed service(s) and `itsup apply` exits 1 after attempting all
   remaining targets.
+<!-- change:fix-stateless-rollout-after-image-change -->
+- Change detection compares each running container with the **live** definition
+  and the local image; there is **no stored hash file**
+  (`project/itsup/design/deployment-orchestration`, invariant 4). A stateless
+  service is left alone when neither changed. When the service was not running
+  before, or only one container of it can exist, `up -d` starts or updates it and
+  there is no rollout. A service filter covers the named service and what it
+  depends on. A failed individual rollout is logged and recorded while remaining
+  services that do not depend on it still get their turn; after the loop finishes,
+  any pull or rollout failure raises so the target deploy fails naming the failed
+  service(s) and `itsup apply` exits 1 after attempting all remaining targets.
+<!-- /planned-change:fix-stateless-rollout-after-image-change -->
 
 
 ### Host-identity gate (runtime-mutating commands are host-only)

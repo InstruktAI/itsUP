@@ -7,7 +7,7 @@ This module provides smart deployment functionality that works for any Docker Co
 - Upstream projects (upstream/{project}/)
 
 Key features:
-- Config hash comparison to detect changes
+- Config hash and image comparison to detect changes
 - Zero-downtime rollout for stateless services
 - Skip deployment if nothing changed
 """
@@ -17,7 +17,7 @@ import json
 import os
 import subprocess
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 from urllib.parse import quote
@@ -40,11 +40,8 @@ from lib.traefik_plugin import (
 
 logger = get_logger(f"itsup.{__name__}")
 
-# The container-name probe: `docker ps` filtered to one project's service, printing
-# bare names. Split around the filter value so the argv stays a named owner.
-DOCKER_PS_ARGV_HEAD = ("docker", "ps", "--filter")
-DOCKER_PS_ARGV_TAIL = ("--format", "{{.Names}}")
-CONTAINER_NAME_FILTER = "name=%s-%s"
+# One line per container: the definition and image it runs, and the reference that image came from.
+CONTAINER_IDENTITY_FORMAT = '{{index .Config.Labels "com.docker.compose.config-hash"}} {{.Image}} {{.Config.Image}}'
 LOCAL_ONLY_PULL_POLICIES = frozenset({"never", "build"})
 ALWAYS_PULL_POLICY = "always"
 SUBPROCESS_ERROR_MAX_CHARS = 240
@@ -61,8 +58,17 @@ class _PullFailure:
 
 
 @dataclass(frozen=True)
+class _ReplacementSpec:
+    """What decides whether a new container can take over while the old one still runs."""
+
+    replicas: int
+    can_run_twice: bool
+    restarts_with: tuple[str, ...]
+
+
+@dataclass(frozen=True)
 class _ComposeServiceSpec:
-    """Resolved per-service metadata used to classify pulls and dependencies."""
+    """Resolved per-service metadata used to classify pulls, dependencies and rollouts."""
 
     name: str
     image: str | None
@@ -70,6 +76,17 @@ class _ComposeServiceSpec:
     has_build: bool
     pull_policy: str
     depends_on: tuple[str, ...]
+    replacement: _ReplacementSpec
+
+
+@dataclass
+class _ConvergeFailures:
+    """What went wrong while the services of one stack were started and rolled out."""
+
+    probe_error: str | None = None
+    up_error: str | None = None
+    failed_rollouts: list[str] = field(default_factory=list)
+    deferred: dict[str, list[str]] = field(default_factory=dict)
 
 
 def _read_raw_service_images(compose_path: Path) -> dict[str, str]:
@@ -138,6 +155,14 @@ def _sanitize_subprocess_error(stderr: str, env: Optional[Dict[str, str]]) -> st
     return summary
 
 
+def _can_run_twice(service_cfg: dict[str, Any]) -> bool:
+    """Return False when the definition claims something only one container can hold."""
+    networks = service_cfg.get("networks") or {}
+    has_fixed_address = any(net and (net.get("ipv4_address") or net.get("ipv6_address")) for net in networks.values())
+    has_host_port = any(port.get("published") for port in service_cfg.get("ports") or [])
+    return not (service_cfg.get("container_name") or has_fixed_address or has_host_port)
+
+
 def _parse_service_spec(
     name: str,
     service_cfg: Any,
@@ -152,18 +177,24 @@ def _parse_service_spec(
     pull_policy_val = cfg.get("pull_policy")
     pull_policy = pull_policy_val.strip().lower() if isinstance(pull_policy_val, str) else ""
     depends_on_raw = cfg.get("depends_on")
-    depends_on = (
-        tuple(str(dep) for dep in depends_on_raw if str(dep) in known_services)
+    dependencies = (
+        {str(dep): dep_cfg for dep, dep_cfg in depends_on_raw.items() if str(dep) in known_services}
         if isinstance(depends_on_raw, dict)
-        else ()
+        else {}
     )
+    replicas = cfg.get("scale") or (cfg.get("deploy") or {}).get("replicas") or 1
     return _ComposeServiceSpec(
         name=name,
         image=resolved_image,
         display_image=_safe_display_image(raw_images.get(name), resolved_image, env),
         has_build=bool(cfg.get("build")),
         pull_policy=pull_policy,
-        depends_on=depends_on,
+        depends_on=tuple(dependencies),
+        replacement=_ReplacementSpec(
+            replicas=int(replicas),
+            can_run_twice=_can_run_twice(cfg),
+            restarts_with=tuple(dep for dep, dep_cfg in dependencies.items() if dep_cfg.get("restart")),
+        ),
     )
 
 
@@ -273,12 +304,12 @@ def _pull_required_images(
 def _find_blocked_dependents(
     target_services: list[str],
     all_specs: dict[str, _ComposeServiceSpec],
-    failed_pull_set: set[str],
+    blocking_services: set[str],
 ) -> dict[str, list[str]]:
-    """Return services in ``target_services`` that transitively depend on any failed pull."""
+    """Return services in ``target_services`` that transitively depend on any blocking service."""
     blocked: dict[str, list[str]] = {}
     for service in target_services:
-        if service in failed_pull_set:
+        if service in blocking_services:
             continue
         blocking: set[str] = set()
         visited: set[str] = {service}
@@ -288,7 +319,7 @@ def _find_blocked_dependents(
             if dep in visited:
                 continue
             visited.add(dep)
-            if dep in failed_pull_set:
+            if dep in blocking_services:
                 blocking.add(dep)
                 continue
             dep_spec = all_specs.get(dep)
@@ -302,11 +333,9 @@ def _find_blocked_dependents(
 def _format_deploy_failures(
     failed_pulls: list[_PullFailure],
     deferred_dependents: dict[str, list[str]],
-    probe_error: str | None,
-    up_error: str | None,
-    failed_rollouts: list[str],
+    failures: _ConvergeFailures,
 ) -> str:
-    """Assemble one concise, secret-safe failure summary across deploy stages."""
+    """Assemble one concise, secret-safe failure summary across deploy stages; empty when none failed."""
     parts: list[str] = []
     if failed_pulls:
         pull_items = ", ".join(
@@ -318,15 +347,16 @@ def _format_deploy_failures(
             for fp in failed_pulls
         )
         parts.append(f"Image pull failed for {pull_items}")
-    if deferred_dependents:
-        deferred_items = ", ".join(f"{svc} (requires {', '.join(deps)})" for svc, deps in deferred_dependents.items())
+    deferred = {**deferred_dependents, **failures.deferred}
+    if deferred:
+        deferred_items = ", ".join(f"{svc} (requires {', '.join(deps)})" for svc, deps in deferred.items())
         parts.append(f"Deployment deferred for {deferred_items}")
-    if probe_error:
-        parts.append(f"Running-state probe failed: {probe_error}")
-    if up_error:
-        parts.append(f"Container start failed: {up_error}")
-    if failed_rollouts:
-        parts.append(f"Rollout failed for service(s): {', '.join(failed_rollouts)}")
+    if failures.probe_error:
+        parts.append(f"Running-state probe failed: {failures.probe_error}")
+    if failures.up_error:
+        parts.append(f"Container start failed: {failures.up_error}")
+    if failures.failed_rollouts:
+        parts.append(f"Rollout failed for service(s): {', '.join(failures.failed_rollouts)}")
     return "; ".join(parts)
 
 
@@ -383,99 +413,122 @@ def _select_eligible_services(
     return eligible_services, deferred_dependents
 
 
-def _start_and_rollout_eligible(
-    compose_dir: str,
+def _with_dependencies(services: list[str], all_specs: dict[str, _ComposeServiceSpec]) -> list[str]:
+    """Return ``services`` and everything they depend on, each after its own dependencies."""
+    ordered: list[str] = []
+
+    def visit(service: str) -> None:
+        if service in ordered:
+            return
+        for dependency in all_specs[service].depends_on:
+            visit(dependency)
+        ordered.append(service)
+
+    for service in services:
+        visit(service)
+    return ordered
+
+
+def _replaceable_services(stateless: list[str], all_specs: dict[str, _ComposeServiceSpec]) -> list[str]:
+    """Return the stateless services whose old and new container can run side by side.
+
+    A service tied to another through ``restart: true`` has to restart together
+    with it. Compose resolves shared network, IPC and PID namespaces to that same flag.
+    """
+    tied = {
+        name
+        for spec in all_specs.values()
+        for dependency in spec.replacement.restarts_with
+        for name in (spec.name, dependency)
+    }
+    return [svc for svc in stateless if all_specs[svc].replacement.can_run_twice and svc not in tied]
+
+
+def _compose_up(compose_path: Path, services: list[str], env: Optional[Dict[str, str]]) -> None:
+    """Let Compose start and update ``services``, together with what they depend on."""
+    if not services:
+        return
+    logger.info(f"Starting services in {compose_path.parent}: {', '.join(services)}")
+    subprocess.run(["docker", "compose", "-f", str(compose_path), "up", "-d", *services], env=env, check=True)
+
+
+def _converge_services(
     compose_path: Path,
     *,
     eligible_services: list[str],
-    stateless_targets: list[str],
-    has_stateless_config: bool,
-    has_pull_failures: bool,
-    has_excluded_services: bool,
-    service_filter: Optional[str],
+    stateless_services: list[str],
+    all_specs: dict[str, _ComposeServiceSpec],
     force_rollout: set[str],
     env: Optional[Dict[str, str]],
-) -> tuple[str | None, str | None, list[str]]:
-    """Run running-state probes, ``up -d``, and conditional rollouts for eligible services."""
-    services_running_before: dict[str, bool] = {}
-    if stateless_targets:
-        try:
-            for service in stateless_targets:
-                services_running_before[service] = service_is_running(compose_dir, service)
-        except (subprocess.CalledProcessError, OSError) as exc:
-            if not has_pull_failures:
-                raise
-            return str(exc), None, []
+) -> _ConvergeFailures:
+    """Roll out the services that can be replaced live and let Compose update the rest.
 
-    up_cmd = ["docker", "compose", "-f", str(compose_path), "up", "-d"]
-    if has_excluded_services:
-        up_cmd.extend(eligible_services)
-    elif service_filter:
-        up_cmd.append(service_filter)
+    ``docker compose up`` recreates a changed service in place, also when it is
+    only a dependency of a service named. So Compose never meets a service that
+    still has to be rolled out: the services that depend on one follow after its
+    rollout, and are deferred when that failed. Leaving the dependency out with
+    ``--no-deps`` is no alternative, because ``depends_on`` is part of the config
+    hash.
 
-    logger.info(f"Starting services in {compose_dir}...")
+    A service that runs with another number of containers than it declares goes
+    through Compose, which restores the number.
+    """
+    failures = _ConvergeFailures()
+    compose_dir = str(compose_path.parent)
+    services = _with_dependencies(eligible_services, all_specs)
+    replaceable = _replaceable_services([svc for svc in services if svc in stateless_services], all_specs)
     try:
-        subprocess.run(up_cmd, env=env, check=True)
+        running = {svc: len(_running_service_containers(compose_dir, svc, env)) for svc in replaceable}
     except (subprocess.CalledProcessError, OSError) as exc:
-        if not has_pull_failures:
-            raise
-        return None, str(exc), []
+        failures.probe_error = str(exc)
+        return failures
 
-    if stateless_targets:
-        logger.info(f"Checking stateless services for rollout: {', '.join(stateless_targets)}")
-        failed_rollouts = _rollout_eligible_services(
-            compose_dir, stateless_targets, services_running_before, force_rollout, env
+    held_back = {svc for svc in replaceable if running[svc] == all_specs[svc].replacement.replicas}
+    dependents = list(_find_blocked_dependents(services, all_specs, held_back))
+    try:
+        _compose_up(compose_path, [svc for svc in services if svc not in held_back and svc not in dependents], env)
+        failures.failed_rollouts = _rollout_changed_services(
+            compose_dir, [svc for svc in replaceable if running[svc]], force_rollout, env
         )
-        return None, None, failed_rollouts
+        failures.deferred = _find_blocked_dependents(dependents, all_specs, set(failures.failed_rollouts))
+        # One at a time: Compose may recreate everything between two services it updates together.
+        for service in dependents:
+            if service not in failures.deferred:
+                _compose_up(compose_path, [service], env)
+    except (subprocess.CalledProcessError, OSError) as exc:
+        failures.up_error = str(exc)
+    return failures
 
-    if not has_stateless_config:
-        logger.debug(f"No stateless services configured for {compose_dir}")
-    return None, None, []
 
+def _running_service_containers(compose_dir: str, service: str, env: Optional[Dict[str, str]] = None) -> list[str]:
+    """Return the names of a service's running containers.
 
-def service_is_running(compose_dir: str, service: str) -> bool:
-    """Check if a service has running containers
-
-    Args:
-        compose_dir: Directory containing docker-compose.yml
-        service: Service name to check
-
-    Returns:
-        True if service has running containers, False otherwise
+    Asks Compose, as ``docker rollout`` does, so both see the same containers.
+    Docker has no Python client in this project's dependencies, so the CLI is the
+    interface to daemon state.
 
     Raises:
         OSError: the probe could not be run at all.
-        subprocess.CalledProcessError: the probe ran and failed — an unreachable
-            daemon, not an absent service. `docker ps` exits zero with empty
-            output when nothing matches, so a non-zero exit never carries the
-            meaning "not running".
-
-        Neither is reported as False. The caller skips a zero-downtime rollout on
-        a False, so a probe that failed must not be indistinguishable from a
-        service that is genuinely absent.
+        subprocess.CalledProcessError: the probe ran and failed. A service
+            without containers is a successful probe with empty output, so a
+            failure never carries the meaning "not running".
     """
-    # Get project name from compose_dir (for container naming)
-    project_name = Path(compose_dir).name
-
-    # Find running containers for this service. Docker exposes no Python API this
-    # project depends on — there is no docker SDK in its dependencies — so the CLI
-    # is the only available interface to daemon state.
-    container_filter = CONTAINER_NAME_FILTER % (project_name, service)
     result = subprocess.run(
-        [*DOCKER_PS_ARGV_HEAD, container_filter, *DOCKER_PS_ARGV_TAIL],
+        ["docker", "compose", "ps", "--format", "{{.Name}}", service],
+        cwd=compose_dir,
+        env=env,
         capture_output=True,
         text=True,
         check=True,
     )
-
-    containers = [c for c in result.stdout.splitlines() if c]
-    return len(containers) > 0
+    return result.stdout.split()
 
 
-def service_needs_update(  # pylint: disable=too-many-return-statements  # Each probe outcome has a distinct diagnostic.
-    compose_dir: str, service: str, env: Optional[Dict[str, str]] = None
-) -> bool:
-    """Check if a service's image or config changed via hash comparison
+def service_needs_update(compose_dir: str, service: str, env: Optional[Dict[str, str]] = None) -> bool:
+    """Check whether a running service differs from its desired definition or image.
+
+    The config hash covers the image reference only. A tag that points to a newer
+    image leaves it unchanged, so the image itself is compared as well.
 
     Args:
         compose_dir: Directory containing docker-compose.yml
@@ -483,82 +536,34 @@ def service_needs_update(  # pylint: disable=too-many-return-statements  # Each 
         env: Environment variables to pass to docker compose
 
     Returns:
-        True if service needs update, False if unchanged
+        True if any running container differs, if none runs, or if the check failed
     """
+
+    def probe(*cmd: str) -> str:
+        return subprocess.run(cmd, cwd=compose_dir, env=env, capture_output=True, text=True, check=True).stdout.strip()
+
     try:
-        # Get current config hash from docker-compose.yml
-        result = subprocess.run(
-            ["docker", "compose", "config", "--hash", service],
-            cwd=compose_dir,
-            env=env,
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        output = result.stdout.strip()
-
-        if not output:
-            logger.debug(f"No config hash output for {service} in {compose_dir}")
-            return True
-
-        # Output format: "service hash"
-        parts = output.split()
-        if len(parts) < 2:
-            logger.debug(f"Unexpected hash output format for {service}: {output}")
-            return True
-
-        current_hash = parts[1]
-
-        # Get project name from compose_dir (for container naming)
-        project_name = Path(compose_dir).name if compose_dir not in ("proxy", "dns") else compose_dir
-
-        # Find running containers for this service
-        container_filter = f"name={project_name}-{service}"
-        result = subprocess.run(
-            ["docker", "ps", "--filter", container_filter, "--format", "{{.Names}}"],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-
-        containers = [c for c in result.stdout.strip().split("\n") if c]
-
+        _, desired_hash = probe("docker", "compose", "config", "--hash", service).split()
+        containers = _running_service_containers(compose_dir, service, env)
         if not containers:
-            logger.info(f"No running containers for {service} (filter: {container_filter})")
-            return True  # Service not running, needs update
-
-        # Get hash from first running container's label
-        result = subprocess.run(
-            [
-                "docker",
-                "inspect",
-                containers[0],
-                "--format",
-                '{{index .Config.Labels "com.docker.compose.config-hash"}}',
-            ],
-            capture_output=True,
-            text=True,
-            check=True,
-        )
-        running_hash = result.stdout.strip()
-
-        if not running_hash:
-            logger.debug(f"No config hash label on container {containers[0]}")
+            logger.info(f"No running containers for {service}")
             return True
 
-        if current_hash != running_hash:
-            logger.info(f"{service} config changed: {running_hash[:12]} -> {current_hash[:12]}")
-            return True
-
-        logger.info(f"{service} config unchanged ({current_hash[:12]})")
-        return False
-
-    except subprocess.CalledProcessError as e:
-        logger.warning(f"Error checking {service} update status: {e}")
-        return True  # On error, assume update needed
-    except Exception as e:  # pylint: disable=broad-exception-caught  # Probe failures intentionally fail safe.
-        logger.warning(f"Unexpected error checking {service}: {e}")
+        for identity in probe("docker", "inspect", "--format", CONTAINER_IDENTITY_FORMAT, *containers).splitlines():
+            running_hash, running_image, image_reference = identity.split(" ")
+            if running_hash != desired_hash:
+                logger.info(f"{service} config changed: {running_hash[:12]} -> {desired_hash[:12]}")
+                return True
+            desired_image = probe("docker", "image", "inspect", "--format", "{{.Id}}", image_reference)
+            if running_image != desired_image:
+                logger.info(f"{service} image changed: {running_image[:19]} -> {desired_image[:19]}")
+                return True
+    except (subprocess.CalledProcessError, OSError, ValueError) as exc:
+        logger.warning(f"Error checking {service} update status: {exc}")
         return True
+
+    logger.info(f"{service} unchanged ({desired_hash[:12]})")
+    return False
 
 
 def rollout_service(compose_dir: str, service: str, env: Optional[Dict[str, str]] = None) -> None:
@@ -569,6 +574,9 @@ def rollout_service(compose_dir: str, service: str, env: Optional[Dict[str, str]
     2. Wait for new instances to be healthy
     3. Kill old instances
     4. Scale back to 1x
+
+    A container left behind by a start that failed would take the place of the
+    new one, so stopped containers of the service are removed first.
 
     Args:
         compose_dir: Directory containing docker-compose.yml
@@ -581,6 +589,7 @@ def rollout_service(compose_dir: str, service: str, env: Optional[Dict[str, str]
     logger.info(f"Rolling out {service} from {compose_dir} (zero downtime)")
 
     try:
+        subprocess.run(["docker", "compose", "rm", "--force", service], cwd=compose_dir, env=env, check=True)
         subprocess.run(["docker", "rollout", service], cwd=compose_dir, env=env, check=True)
         logger.debug("%s rolled out successfully", service)
     except subprocess.CalledProcessError as e:
@@ -588,19 +597,15 @@ def rollout_service(compose_dir: str, service: str, env: Optional[Dict[str, str]
         raise
 
 
-def _rollout_eligible_services(
+def _rollout_changed_services(
     compose_dir: str,
-    stateless_targets: list[str],
-    services_running_before: dict[str, bool],
+    services: list[str],
     force_rollout: set[str],
     env: Optional[Dict[str, str]],
 ) -> list[str]:
-    """Roll out changed stateless services and return the list of services whose rollout failed."""
+    """Roll out changed or forced services and return the list of services whose rollout failed."""
     failed_rollouts: list[str] = []
-    for service in stateless_targets:
-        if not services_running_before.get(service, False):
-            logger.info(f"Skipping rollout for {service} (first-time deployment)")
-            continue
+    for service in services:
         if service not in force_rollout and not service_needs_update(compose_dir, service, env):
             logger.info(f"Skipping rollout for {service} (no changes)")
             continue
@@ -625,14 +630,15 @@ def smart_deploy(  # pylint: disable=too-many-positional-arguments  # Public dep
     Process:
     1. Resolve Compose services and pull registry-backed images individually
        (skipping locally built/local-only services)
-    2. Deploy eligible services with docker compose up -d (keeping pull-failed
-       services that already have a usable local image running/updated, while
-       excluding only unstartable services and their transitive dependents)
-    3. For each eligible stateless service:
-       - Check if config changed (hash comparison)
-       - If changed: perform zero-downtime rollout
-       - If unchanged: skip rollout
-    4. Raise one aggregated error if any pull, probe, start, or rollout failed
+    2. Select the services to converge: the eligible ones and their dependencies
+       (keeping pull-failed services that already have a usable local image,
+       while excluding only unstartable services and their transitive dependents)
+    3. Hold back the running stateless services that can run twice, and start or
+       update the others with docker compose up -d
+    4. For each service held back: roll it out with zero downtime if its config or
+       image changed or the rollout is forced, otherwise leave it alone
+    5. Start or update the services that depend on a service held back
+    6. Raise one aggregated error if any pull, probe, start, or rollout failed
 
     Args:
         compose_dir: Directory containing docker-compose.yml
@@ -640,7 +646,7 @@ def smart_deploy(  # pylint: disable=too-many-positional-arguments  # Public dep
         stateless_services: List of service names that are stateless and safe for rollout
         env: Environment variables to pass to docker compose
         service_filter: Optional service name to deploy (if None, deploys all)
-        force_rollout: Stateless services to roll out even when their compose hash is unchanged
+        force_rollout: Stateless services to roll out even when nothing in their definition or image changed
 
     Example:
         # Deploy proxy stack with traefik as stateless
@@ -684,27 +690,22 @@ def smart_deploy(  # pylint: disable=too-many-positional-arguments  # Public dep
         service_filter,
     )
 
-    probe_error, up_error, failed_rollouts = (
-        _start_and_rollout_eligible(
-            compose_dir,
+    failures = (
+        _converge_services(
             compose_path,
             eligible_services=eligible_services,
-            stateless_targets=[svc for svc in stateless_services if svc in set(eligible_services)],
-            has_stateless_config=bool(stateless_services),
-            has_pull_failures=bool(failed_pulls),
-            has_excluded_services=len(eligible_services) < len(target_services),
-            service_filter=service_filter,
+            stateless_services=stateless_services,
+            all_specs=all_specs,
             force_rollout=force_rollout,
             env=env,
         )
-        if (not failed_pulls or eligible_services)
-        else (None, None, [])
+        if eligible_services
+        else _ConvergeFailures()
     )
 
-    if failed_pulls or probe_error or up_error or failed_rollouts:
-        raise RuntimeError(
-            _format_deploy_failures(failed_pulls, deferred_dependents, probe_error, up_error, failed_rollouts)
-        )
+    summary = _format_deploy_failures(failed_pulls, deferred_dependents, failures)
+    if summary:
+        raise RuntimeError(summary)
 
 
 # Stack-specific deployment helpers
@@ -721,19 +722,6 @@ def deploy_dns_stack(service: Optional[str] = None) -> None:
         env=get_env_with_secrets(),
         service_filter=service,
     )
-
-
-def _running_service_containers(compose_dir: str, service: str) -> list[str]:
-    """Return running container names for a compose service."""
-    project_name = Path(compose_dir).name
-    container_filter = CONTAINER_NAME_FILTER % (project_name, service)
-    result = subprocess.run(
-        [*DOCKER_PS_ARGV_HEAD, container_filter, *DOCKER_PS_ARGV_TAIL],
-        capture_output=True,
-        text=True,
-        check=True,
-    )
-    return [c for c in result.stdout.splitlines() if c]
 
 
 def _container_mounted_state_drifted(
@@ -794,7 +782,7 @@ def traefik_mounted_state_drifted() -> bool:
     leave Traefik running an older bind-mounted config or plugin.
     """
     proxy_dir = root() / "proxy"
-    containers = _running_service_containers(str(proxy_dir), "traefik")
+    containers = _running_service_containers(str(proxy_dir), "traefik", get_env_with_secrets())
     if not containers:
         return False
 
@@ -842,7 +830,7 @@ def deploy_upstream_project(project: str, service: Optional[str] = None) -> None
     """Deploy upstream project with smart rollout
 
     Automatically detects stateless services using convention:
-    - Services WITHOUT volumes are stateless (safe for rollout)
+    - Services WITHOUT volumes are stateless (rolled out when they can run twice)
     - Services WITH volumes are stateful (normal restart)
 
     If project has enabled: false in itsup-project.yml, stops the project instead.

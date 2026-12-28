@@ -154,10 +154,11 @@ Like with all docker orchestration platforms (even Kubernetes) this is dependent
 
 itsUP implements smart change detection that only performs rollouts when necessary:
 
-- Compares Docker Compose config hashes (stored in container labels)
+- Compares each running container with its Docker Compose config hash and local image
 - Detects image updates, environment changes, volume changes, etc.
 - Skips rollout if nothing changed (instant operation)
 - Automatically performs zero-downtime rollout when changes detected
+- Restarts a service in place when it has volumes, or when only one container of it can exist (fixed IP address, `container_name` or published host port)
 
 **Rollout Process:**
 
@@ -300,7 +301,7 @@ itsUP separates what you read from what it records:
 
 **Smart Behavior:**
 
-- `apply` command uses config hash comparison - only performs rollouts when changes detected
+- `apply` command compares config hash and image - only performs rollouts when changes detected
 - Tab completion for project names, docker compose commands, and service names
 - All commands work from project root (no need to cd into directories)
 - Zero-downtime rollouts only happen when actual changes detected

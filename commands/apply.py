@@ -34,8 +34,8 @@ def apply(project: str | None) -> None:
 
     \b
     - Stateless services: zero-downtime rollout via docker-rollout
-    - Stateful services: normal restart via docker compose up -d
-    - Change detection: skips rollout if config unchanged
+    - Stateful services, and those limited to one container: restart via docker compose up -d
+    - Change detection: skips rollout if config and image are unchanged
 
     Handles infrastructure stacks (dns, proxy) and upstream projects.
 
