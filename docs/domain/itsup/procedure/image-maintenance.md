@@ -94,7 +94,10 @@ about the update. Direction comes from your assignment
    in a throwaway container away from the host: an image that cannot start
    interrupts the service it replaces.
 
-6. **Merge one pull request.** The push starts the reconcile. Wait until it has
+6. **Merge one pull request and delete its branch**
+   (`gh pr merge <number> --merge --delete-branch`). When that branch stays and
+   the merge is reverted later, Renovate reuses it and offers the update again
+   without any change in it. The push starts the reconcile. Wait until it has
    finished before you merge the next one, so that every effect has one cause.
 
 7. **Verify in service.** Every service that shares the image runs the merged
