@@ -75,6 +75,18 @@ caveats).
 | **failure alert** | event (a covered unit enters `failed`, or an API-triggered reconcile or image update fails) | Once per covered unit reaching `failed` (once per start-limit exhaustion for restarting units) and once per failed API reconcile or image update | Dispatches alerts through the single instance-wide `alert.command` with optional `alert.env` secret injection (`project/itsup/spec/itsup-config`): `itsup-alert@%i.service` covers systemd unit `OnFailure=` hooks (Linux/systemd only), while the API server composes alerts for failed background reconciles, image updates, and self-updates. Each delivery attempt records its outcome (`sent` or `failed`, with bounded redacted failure diagnostics on failure) in host-local `.itsup-alert-state.json` so `make status` surfaces both the failure and its cause without exposing secrets. With `alert.command` unset, failure hooks suppress cleanly and exit 0 without aborting deployments; explicit test alerts fail loudly when unset. Runs as the itsUP user, never as root. | The operator's configured channel stays silent while units or deployments fail, or `make status` reports an alert failure. | no (a failed alert attempt is not retried; the outcome and bounded redacted failure diagnostic are recorded in `.itsup-alert-state.json` and the composer's journal) | Run `make status` to verify `alert.command` and `alert.env` validate, the executable is runnable, and inspect any recorded failure diagnostic; inspect `journalctl -u 'itsup-alert@*'` and `journalctl -u itsup-api`; confirm `alert.command`, `alert.env` in `projects/itsup.yml`, and referenced secrets in `secrets/itsup.enc.txt`. | Send one test alert on the host as the itsUP user: `.venv/bin/python bin/alert.py --test` (or compose against a specific unit: `.venv/bin/python bin/alert.py <unit>`). A successful test alert clears a previously failed alert status. |
 | **apply deadman** | timer (asserted by pi-healthcheck) | Every 5 min, alongside the host vitals | Asserts the age of the last successful nightly apply — a stamp the apply and bringup units write only on success — and composes an alert through the same command when it exceeds the expected window. Catches the failure class the `OnFailure=` hook cannot see: a masked unit, or a timer that never fired. Re-alerting is suppressed while the same stale period persists, so one stale apply yields one alert, not one per assertion. | Config edits and image updates silently never go live and nothing reports it. | no (the assertion repeats every 5 min; recovery is a successful apply, which refreshes the stamp) | `journalctl -u pi-healthcheck.service` for the assertion's verdict; check the stamp's age against the window. | Run `.venv/bin/itsup apply` on the host — a successful apply refreshes the stamp and clears the assertion. |
 
+<!-- planned:nightly-stack-image-maintenance -->
+### Image updates
+
+Image updates start outside the host. A recurring task of the itsUP project works
+through the update pull requests of the `projects/` repository every night after
+the backup and merges what is fit (`itsup/procedure/image-maintenance`). The host
+sees each merge as an ordinary reconcile. A round that did not run or failed shows
+on the task's record (`instrukt todo show <task>`): a missed round is caught up
+once, and a failed round holds the task with its reason until it is resolved. No
+host unit reports either.
+
+<!-- /planned:nightly-stack-image-maintenance -->
 ## Known caveats
 
 

@@ -142,6 +142,10 @@ itsUP generates and manages `proxy/docker-compose.yml` which operates Traefik in
 itsUP generates and manages `upstream/{project}/docker-compose.yml` files to deploy container workloads based on your project configurations in `projects/{project}/`. Each project has a `docker-compose.yml` (service definitions) and `itsup-project.yml` (ingress routing + egress network segmentation).
 This centralizes and abstracts away the plethora of custom docker compose setups that are mostly uniform in their approach anyway, so controlling their artifacts from a project-based structure makes a lot of sense.
 
+### Keeping images current
+
+Extend the [Renovate](https://docs.renovatebot.com) preset that itsUP ships in the `renovate.json` of your projects repository (`itsup init` seeds it), and install the Renovate app on that repository. Each available update then arrives as a pull request that pins the image to its digest. Nothing merges automatically, because every merge deploys. Call [`validate.yml`](.github/workflows/validate.yml) from a workflow in that repository to check those pull requests first.
+
 ### <sup>\*</sup>Zero downtime?
 
 Like with all docker orchestration platforms (even Kubernetes) this is dependent on the containers:

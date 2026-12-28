@@ -1,0 +1,21 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Images of the DNS and proxy stacks that itsUP itself declares. Dependabot covers Python packages and GitHub Actions.",
+  "extends": ["config:recommended", ":semanticCommits", ":automergeDisabled", "docker:pinDigests"],
+  "enabledManagers": ["docker-compose", "custom.regex"],
+  "ignorePaths": ["samples/**"],
+  "minimumReleaseAge": "3 days",
+  "minimumReleaseAgeBehaviour": "timestamp-optional",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Images named literally in the proxy template",
+      "managerFilePatterns": ["/^tpl/docker-compose\\.yml\\.j2$/"],
+      "matchStrings": [
+        "image: (?<depName>[\\w./-]+):(?<currentValue>[\\w.-]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?"
+      ],
+      "autoReplaceStringTemplate": "image: {{{depName}}}:{{{newValue}}}{{#if newDigest}}@{{{newDigest}}}{{/if}}",
+      "datasourceTemplate": "docker"
+    }
+  ]
+}

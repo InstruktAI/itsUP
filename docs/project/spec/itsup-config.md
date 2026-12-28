@@ -67,6 +67,13 @@ sample is `samples/projects/itsup.yml`):
 | `backup.s3.bucket` | str | no | `samples/projects/itsup.yml` | Target bucket (typically `${AWS_S3_BUCKET}`). |
 | `schemaVersion` | str | no | `lib/migrations.py:24,38` | Config schema version, owned by the migration machinery — see `project/itsup/spec/schema-migration`. |
 
+<!-- planned:nightly-stack-image-maintenance -->
+`versions.traefik` and `versions.crowdsec` are placed after the image name as
+written, so each may carry a digest: `<tag>@sha256:<digest>`. The preset
+`renovate/desired-state.json` finds and updates the three `versions` entries by
+their position in this file: indented by two spaces, unquoted, one per line.
+
+<!-- /planned:nightly-stack-image-maintenance -->
 CrowdSec credentials are infrastructure secrets, not `projects/itsup.yml`
 fields. `CROWDSEC_APIKEY` comes from `secrets/itsup.{enc.txt|txt}` and is mounted
 into Traefik as a Compose secret. The optional `CROWDSEC_CAPI_MACHINE_ID` and

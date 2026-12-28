@@ -1,0 +1,36 @@
+name: Validate
+
+# Shared reusable check for a desired-state repository: validates the caller's
+# configuration with the same command that guards every apply on the host. It
+# needs no secrets, so it can run on any pull request of the caller.
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout itsUP
+        uses: actions/checkout@v6
+        with:
+          repository: InstruktAI/itsUP
+          persist-credentials: false
+
+      - name: Checkout the desired state
+        uses: actions/checkout@v6
+        with:
+          path: projects
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@v8.3.1
+
+      - name: Install itsUP
+        run: uv sync --frozen --no-dev
+
+      - name: Validate
+        run: uv run --no-sync itsup validate
