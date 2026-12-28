@@ -43,8 +43,12 @@ about the update. Direction comes from your assignment
 
    ```bash
    docker version --format '{{.Server.Os}}/{{.Server.Arch}}'
+   # each service: declared reference, id of the image it runs, state
    docker ps -aq --filter label=com.docker.compose.project | xargs docker inspect --format \
-     '{{index .Config.Labels "com.docker.compose.project"}}/{{index .Config.Labels "com.docker.compose.service"}} {{.Config.Image}} {{.State.Status}}{{with .State.Health}} {{.Status}}{{end}}' | sort
+     '{{index .Config.Labels "com.docker.compose.project"}}/{{index .Config.Labels "com.docker.compose.service"}} {{.Config.Image}} {{.Image}} {{.State.Status}}{{with .State.Health}} {{.Status}}{{end}}' | sort
+   # each of those images: id, platform, digests
+   docker ps -aq --filter label=com.docker.compose.project | xargs docker inspect --format '{{.Image}}' | sort -u |
+     xargs docker image inspect --format '{{.Id}} {{.Os}}/{{.Architecture}} {{join .RepoDigests " "}}'
    ```
 
    Read the open pull requests and the Dependency Dashboard issue of the
