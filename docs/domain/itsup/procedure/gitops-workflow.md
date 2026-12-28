@@ -37,13 +37,11 @@ from any machine, so the container host reconciles the running stack to the new 
    executable host command. Artifact generation mirrors `files/` into the generated upstream
    stack, so deployable payload belongs there and nowhere else.
 
-<!-- planned:nightly-stack-image-maintenance -->
    Write an image from another publisher as `<name>:<tag>@sha256:<digest>`. The digest
    makes every apply deploy the image that was reviewed, even when its tag has moved. An
    image that our own pipeline releases through a floating tag keeps that tag alone. How
    existing references move forward is owned by `itsup/procedure/image-maintenance`.
 
-<!-- /planned:nightly-stack-image-maintenance -->
 4. **Edit secrets non-interactively.** To change a secret, `itsup decrypt <name>` writes the
    plaintext `secrets/<name>.txt` and prints its path (usable from any working directory); edit
    it, then `itsup encrypt <name> --delete` re-encrypts to `<name>.enc.txt` and removes the

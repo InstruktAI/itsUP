@@ -3,7 +3,6 @@ description: Keep the images an itsUP deployment runs current — assess the ope
 activation_trigger: Use when images deployed through itsUP need updating, or an update pull request on a desired-state repository needs a decision.
 default_schedule: '30 5 * * *'
 default_catch_up: once
-delivered_by: [nightly-stack-image-maintenance]
 ---
 
 # Image Maintenance — Procedure
