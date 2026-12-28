@@ -12,9 +12,10 @@ from instrukt_ai_logging import get_logger
 from commands.common import (
     complete_docker_compose_command,
     complete_project,
+    compose_passthrough_env,
     guard_schema_version,
 )
-from lib.data import get_env_with_secrets, list_projects
+from lib.data import list_projects
 from lib.paths import root
 
 logger = get_logger(f"itsup.{__name__}")
@@ -81,7 +82,9 @@ def svc(project: str, command: tuple[str, ...]) -> None:
 
     logger.debug(f"Running: {' '.join(cmd)}")
 
+    env = compose_passthrough_env(command, project)
+
     try:
-        subprocess.run(cmd, env=get_env_with_secrets(project), check=True)
+        subprocess.run(cmd, env=env, check=True)
     except subprocess.CalledProcessError as e:
         sys.exit(e.returncode)

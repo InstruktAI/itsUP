@@ -48,7 +48,11 @@ COMPOSE_SCHEMA_FAILURE_PREFIX = "docker compose schema validation failed"
 # === V2 API Functions (for projects/ structure) ===
 
 
-def load_secrets(project_name: str | None = None) -> dict[str, str]:
+class SecretsUnreadableError(RuntimeError):
+    """A secrets file exists but its values could not be obtained."""
+
+
+def load_secrets(project_name: str | None = None, *, allow_unreadable: bool = False) -> dict[str, str]:
     """Load secrets from secrets/ (auto-detects encrypted .enc.txt or plaintext .txt)
 
     Auto-detection priority for each file:
@@ -62,9 +66,15 @@ def load_secrets(project_name: str | None = None) -> dict[str, str]:
     Args:
         project_name: Optional project name to load project-specific secrets.
                      If None, only loads itsup.{enc.txt|txt} for infrastructure.
+        allow_unreadable: Answer with no values when the file cannot be decrypted.
+                     Only for callers that do not deploy with the result.
 
     Returns:
-        Dictionary of secret key-value pairs
+        Dictionary of secret key-value pairs, empty when there is no file or it holds none
+
+    Raises:
+        SecretsUnreadableError: The encrypted file cannot be decrypted and there is
+            no plaintext file to fall back to
     """
     secrets: dict[str, str] = {}
     secrets_path = secrets_dir()
@@ -81,10 +91,19 @@ def load_secrets(project_name: str | None = None) -> dict[str, str]:
         # Try encrypted first (production)
         if encrypted_file.exists():
             env_vars = load_encrypted_env(encrypted_file)
-            if env_vars:
+            if env_vars is not None:
                 logger.debug("Loaded %d secrets from %s.enc.txt (SOPS encrypted)", len(env_vars), name)
                 return env_vars
-            logger.warning("Failed to decrypt %s.enc.txt, trying plaintext...", name)
+            if not plaintext_file.exists():
+                message = (
+                    f"Cannot decrypt {display_path(encrypted_file)}: "
+                    "check that SOPS is installed and that its age key opens the file"
+                )
+                if not allow_unreadable:
+                    raise SecretsUnreadableError(message)
+                logger.warning(message)
+                return {}
+            logger.warning("Failed to decrypt %s.enc.txt, using plaintext", name)
 
         # Fall back to plaintext (development)
         if plaintext_file.exists():
@@ -109,7 +128,7 @@ def load_secrets(project_name: str | None = None) -> dict[str, str]:
     return secrets
 
 
-def get_env_with_secrets(project_name: str | None = None) -> dict[str, str]:
+def get_env_with_secrets(project_name: str | None = None, *, allow_unreadable: bool = False) -> dict[str, str]:
     """Build environment dict with secrets loaded
 
     This is the standard pattern for running docker compose commands that need secrets.
@@ -117,15 +136,21 @@ def get_env_with_secrets(project_name: str | None = None) -> dict[str, str]:
 
     Args:
         project_name: Optional project name to load project-specific secrets
+        allow_unreadable: Go on without the values when the file cannot be decrypted.
+            Only for commands that create no container: Compose replaces every
+            missing `${VAR}` by a blank string and reports success.
 
     Returns:
         Dictionary combining os.environ with secrets (secrets override env)
+
+    Raises:
+        SecretsUnreadableError: See `load_secrets`
 
     Example:
         env = get_env_with_secrets()
         subprocess.run(cmd, env=env, check=True)
     """
-    secrets = load_secrets(project_name)
+    secrets = load_secrets(project_name, allow_unreadable=allow_unreadable)
     return {**os.environ, **secrets}
 
 

@@ -4,17 +4,46 @@
 
 import subprocess
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import click
 import yaml
 from instrukt_ai_logging import get_logger
 
-from lib.data import get_env_with_secrets, list_projects
+from lib.data import SecretsUnreadableError, get_env_with_secrets, list_projects
 from lib.version_check import SchemaVersionError, check_schema_version
 
 logger = get_logger(f"itsup.{__name__}")
+
+# Compose commands that act on containers as they exist. Every other command can
+# create one, or print or publish the definition, and needs the real values.
+COMPOSE_COMMANDS_WITHOUT_SECRETS = frozenset(
+    {
+        "attach",
+        "cp",
+        "down",
+        "events",
+        "exec",
+        "images",
+        "kill",
+        "logs",
+        "ls",
+        "pause",
+        "port",
+        "ps",
+        "restart",
+        "rm",
+        "start",
+        "stats",
+        "stop",
+        "top",
+        "unpause",
+        "version",
+        "volumes",
+        "wait",
+    }
+)
 
 
 def ok(message: str) -> None:
@@ -50,6 +79,25 @@ def guard_schema_version() -> None:
 
     if newer_warning:
         warn(newer_warning)
+
+
+def compose_passthrough_env(command: Sequence[str], project: str | None = None) -> dict[str, str]:
+    """Build the environment for a Compose command forwarded from the CLI.
+
+    Stopping and inspecting keep working when the secrets cannot be read. Any
+    other command exits with status 1 instead, because Compose would run it with
+    blank values. A command preceded by a Compose option counts as one of those.
+
+    Args:
+        command: The forwarded arguments, Compose command first
+        project: Project whose secrets to load; the infrastructure secrets when None
+    """
+    allow_unreadable = bool(command) and command[0] in COMPOSE_COMMANDS_WITHOUT_SECRETS
+    try:
+        return get_env_with_secrets(project, allow_unreadable=allow_unreadable)
+    except SecretsUnreadableError as e:
+        fail(str(e))
+        raise SystemExit(1) from e
 
 
 def complete_project(ctx: click.Context, param: click.Parameter, incomplete: str) -> list[str]:
@@ -230,8 +278,10 @@ Examples:
         # All other commands: forward to docker compose
         cmd = ["docker", "compose", "-f", f"{compose_dir}/docker-compose.yml", *args]
 
+        env = compose_passthrough_env(args)
+
         try:
-            subprocess.run(cmd, env=get_env_with_secrets(), check=True)
+            subprocess.run(cmd, env=env, check=True)
         except subprocess.CalledProcessError as e:
             sys.exit(e.returncode)
         except KeyboardInterrupt:

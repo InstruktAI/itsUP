@@ -125,6 +125,11 @@ stopped containers.
   the target deploy and `itsup apply` end as failed naming the failed service(s)
   while the previously running containers stay up.
 - **Any project validation error** — `validate_all` blocks the entire `apply`.
+<!-- planned:apply-without-secrets-reports-success -->
+- **Unreadable secrets file** — fatal for that target, before Compose runs, so its
+  running containers keep their values. A disabled project is still stopped (see
+  `project/itsup/spec/secrets-management`).
+<!-- /planned:apply-without-secrets-reports-success -->
 - **Egress dependency cycle** — `list_projects_topo` falls back to alphabetical
   with a warning; an external `{target}_default` may not exist yet, failing that
   project's `up` (see `project/itsup/design/network-segmentation`).

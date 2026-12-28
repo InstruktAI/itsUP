@@ -19,7 +19,7 @@ def _get_api_key() -> str | None:
     Loaded lazily rather than at import so the module is importable without
     secrets present (tests, CI) and so the lookup can be patched in tests.
     """
-    return load_secrets().get("API_KEY")
+    return load_secrets(allow_unreadable=True).get("API_KEY")
 
 
 def verify_apikey(

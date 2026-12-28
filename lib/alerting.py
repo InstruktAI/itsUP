@@ -215,7 +215,7 @@ def send_test_alert() -> AlertOutcome:
             detail="alert.command is not configured; cannot send test alert",
         )
 
-    secrets = load_secrets(None)
+    secrets = load_secrets(allow_unreadable=True)
     return _dispatch(alert_config, secrets, unit_identity=TEST_UNIT_IDENTITY, body=TEST_ALERT_BODY)
 
 
@@ -249,7 +249,7 @@ def check_alert_health() -> AlertHealth:
             detail="alert.command is not configured; failure alerts will be suppressed",
         )
 
-    secrets = load_secrets(None)
+    secrets = load_secrets(allow_unreadable=True)
     try:
         invocation = _resolve_alert_invocation(alert_config, secrets)
     except AlertConfigError as exc:
@@ -310,7 +310,7 @@ def _resolve_and_dispatch(
     if alert_config is None:
         return AlertOutcome(status=AlertStatus.SUPPRESSED, detail=suppressed_detail)
 
-    secrets = load_secrets(None)
+    secrets = load_secrets(allow_unreadable=True)
     body = body_factory()
     return _dispatch(alert_config, secrets, unit_identity=unit_identity, body=body)
 

@@ -164,18 +164,26 @@ caveats).
   start DNS first. If proxy or a project fails with a missing/external network
   error, **first check `docker network ls | grep proxynet`** and bring DNS up
   (`itsup dns up`) before anything else.
+<!-- planned-change:apply-without-secrets-reports-success -->
 - **Backup secret-loading is HOME-sensitive.** The backup unit runs as root but
   pins `HOME` to the itsUP user so SOPS finds `~/.config/sops/age/keys.txt`.
   Running `bin/backup.py` as root with the default `/root` HOME makes
   `load_secrets()` return empty and the run aborts with
   `Missing required secrets` — the first check on a backup failure is the SOPS
   key path, not the AWS credentials themselves.
+<!-- change:apply-without-secrets-reports-success -->
+- **Backup secret-loading is HOME-sensitive.** The backup unit runs as root but
+  pins `HOME` to the itsUP user so SOPS finds `~/.config/sops/age/keys.txt`.
+  Running `bin/backup.py` as root with the default `/root` HOME leaves the
+  secrets undecryptable and the run aborts with `Cannot decrypt`, naming the
+  file — check the SOPS key path, not the AWS credentials themselves.
+<!-- /planned-change:apply-without-secrets-reports-success -->
 - **Per-context secrets, not merged.** Infra operations (run/apply of dns/proxy,
   backup) load `secrets/itsup.{enc.txt|txt}`; a project deploy loads only
   `secrets/<project>.{enc.txt|txt}` and does **not** inherit itsUP secrets.
   Always launch compose via `get_env_with_secrets(<project>)` (or
-  `get_env_with_secrets()` for infra) — a missing project secrets file surfaces
-  as unexpanded `${VAR}` at deploy, not as an error.
+  `get_env_with_secrets()` for infra) — with a missing project secrets file
+  Compose deploys every `${VAR}` as a blank string and warns, without an error.
 - **`itsup apply` runs only on the container host.** It has no remote target and
   deploys from inside the repo on the host whose IP equals `SSH_HOST`. The
   nightly timer and bringup both assume this; running apply on any other machine
