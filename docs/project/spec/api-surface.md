@@ -61,7 +61,8 @@ non-allowlisted extension, or a path that is not an existing regular file, is
 refused with a client-error status; an allowlisted-extension file is returned
 with its bytes and the content type mapped for that extension. `path` is a
 required query parameter, so omitting it is rejected by FastAPI's own request
-validation rather than by the endpoint. Behaviour contract:
+validation rather than by the endpoint. `HEAD` answers the same way without the
+bytes; a rule-file subscriber checks for changes with it. Behaviour contract:
 `project/itsup/spec/feature/api/gated-file-serving`.
 
 The GitOps chain reaches the apikey-guarded endpoints over loopback: the shared

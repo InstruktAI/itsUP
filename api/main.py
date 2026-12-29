@@ -333,9 +333,14 @@ def redirect_handler(url: str) -> RedirectResponse:
     return RedirectResponse(url=url, status_code=307)
 
 
+@app.head("/file", response_class=FileResponse)
 @app.get("/file", response_class=FileResponse)
 def file_handler(path: str) -> FileResponse:
-    """Serve an allowlisted local file through the proxy-gated endpoint."""
+    """Serve an allowlisted local file through the proxy-gated endpoint.
+
+    HEAD answers with the same headers and no body: Little Snitch asks that way
+    whether a subscribed rule file changed, and fetches it only after an answer.
+    """
     file_path = Path(path)
     if file_path.suffix not in ALLOWED_FILE_EXTENSIONS:
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN)

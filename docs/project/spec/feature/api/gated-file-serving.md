@@ -42,6 +42,11 @@ refresh interval, and the client specifies no content-type, disposition, or
 caching contract. Starlette's `FileResponse` emits the `Content-Length` response
 header along with the HTTP validators (`Last-Modified` and `ETag`).
 
+A subscriber asks with `HEAD` whether the file changed, and fetches it with `GET`
+only after that request succeeds. Both methods are therefore part of the read
+half: a refused `HEAD` leaves every subscriber on the version it first fetched,
+while a plain `GET` of the same address shows the new one.
+
 ## Use cases
 
 The scenarios below are bound by functional tests in
@@ -73,6 +78,16 @@ And no file bytes are returned
 Given a path that is not an existing regular file
 When GET /file is requested with that path
 Then the response is refused with a client-error status
+```
+
+### UC-GFS10: A subscriber learns whether a file changed without fetching it
+
+```gherkin
+Given a local file whose extension is in the allowlist
+When HEAD /file is requested with that file's path
+Then the response status is 200
+And the response carries the validators GET /file gives for that path
+And the response has no body
 ```
 
 <!-- planned:lsrules-upload-endpoint -->
@@ -138,7 +153,7 @@ And no file is created
 
 ## Canonical fields
 
-- Endpoint: `GET /file?path=<host-path>` on the API app (`api/main.py`),
+- Endpoint: `GET` and `HEAD /file?path=<host-path>` on the API app (`api/main.py`),
   unauthenticated at the app; served over `:8888` behind the proxy.
 - Security boundary: a positive extension allowlist (initially `{.lsrules}`,
   extended by editing the set). Because it is positive, config/secret formats
