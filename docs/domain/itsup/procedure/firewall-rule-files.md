@@ -1,6 +1,6 @@
 ---
 description: Serve each computer's own Little Snitch rule file from an itsUP deployment — change the file in the private repository, let the host pull it, and confirm that the computer fetches the new version.
-activation_trigger: Use when an outbound firewall on a developer's Mac holds back or asks about a connection of a program that agents start or use, or when such a program gets a new version, path or destination.
+activation_trigger: Use when an outbound firewall on a developer's Mac holds back or asks about a connection of a program that agents start or use, or when a program that runs on its own there gets a new path.
 ---
 # Firewall Rule Files — Procedure
 
@@ -20,15 +20,15 @@ a rule may say.
 
 ## Steps
 
-1. **Find the program and the destination.** Take the resolved path of the
-   program on the computer that has the problem, or its code identity when it is
-   signed with a team identifier. Name the program that starts it as well, when
-   an application or a service does.
+1. **Find the program that started the connection.** What an agent runs counts as
+   the application the agent runs in; what a service runs counts as the service.
+   Take its code identity when it is signed with a team identifier, and its
+   resolved path otherwise. The file holds only such applications and services,
+   and lets them connect to any server.
 2. **Pull.** Run `itsup pull`.
 3. **Change the computer's file.** It is `little-snitch/<computer>.lsrules` in
    the `secrets/` repository. It stays unencrypted, because Little Snitch reads it
-   as it is served. Add the rule with its destinations and
-   port. Keep the rule of an earlier version of a tool beside the new one.
+   as it is served. Add the program.
 4. **Commit and push** with `itsup commit`. The host pulls the repository in its
    reconcile run; confirm that run as `itsup/procedure/gitops-workflow`
    describes.
