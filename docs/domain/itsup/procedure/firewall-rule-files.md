@@ -7,14 +7,16 @@ activation_trigger: Use when an outbound firewall on a developer's Mac holds bac
 ## Goal
 
 Every Mac with Little Snitch has the rules that agents and their tools need on
-it, kept in git, so that nobody answers prompts and the filter stays on. What a
-rule may say and how Little Snitch matches it is
-`sdlc/procedure/network-access-rules`; this procedure delivers the file.
+it, kept in git, so that nobody answers prompts and the filter stays on. This
+procedure delivers the file. Little Snitch's own `.lsrules` format decides what
+a rule may say.
 
 ## Preconditions
 
 - The deployment serves its `GET /file` endpoint over HTTPS to the local network.
 - `itsup` works on this machine and both desired-state repositories are clean.
+- The `secrets/` repository is private. These files name home directories, so
+  they go into no public repository.
 
 ## Steps
 
@@ -24,16 +26,16 @@ rule may say and how Little Snitch matches it is
    an application or a service does.
 2. **Pull.** Run `itsup pull`.
 3. **Change the computer's file.** It is `little-snitch/<computer>.lsrules` in
-   the `secrets/` repository. That repository is private, which these files need
-   since they name home directories; they are not encrypted, because Little
-   Snitch reads them as they are served. Add the rule with its destinations and
+   the `secrets/` repository. It stays unencrypted, because Little Snitch reads it
+   as it is served. Add the rule with its destinations and
    port. Keep the rule of an earlier version of a tool beside the new one.
 4. **Commit and push** with `itsup commit`. The host pulls the repository in its
    reconcile run; confirm that run as `itsup/procedure/gitops-workflow`
    describes.
 5. **Confirm what is served.** On the computer itself, fetch
-   `https://<itsup-host>/file?path=<install-root>/secrets/little-snitch/<computer>.lsrules`
-   and compare it with the committed file.
+   `https://<itsup-host>/file?path=<host-install-root>/secrets/little-snitch/<computer>.lsrules`,
+   with the install root of the container host, and compare the answer with the
+   committed file.
 6. **Subscribe a new computer once.** Its developer adds that address in Little
    Snitch under **+ → Remote Rule Group**, turns off "Disable new allow rules"
    and chooses the shortest update interval. The address stays the same, so this
