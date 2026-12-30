@@ -4,7 +4,7 @@ networks:
 
 services:
   docker:
-    image: wollomatic/socket-proxy:1 # see https://github.com/wollomatic/simple-traefik for reference
+    image: wollomatic/socket-proxy:1@sha256:fead157c4de4092461267092be49c993c2e6dd296a54c89ed04b8c870016b045 # see https://github.com/wollomatic/simple-traefik for reference
     container_name: proxy_docker
     network_mode: host
     command:

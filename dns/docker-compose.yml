@@ -1,6 +1,6 @@
 services:
   dns-honeypot:
-    image: 4km3/dnsmasq:2.90-r3-alpine-3.22.2
+    image: 4km3/dnsmasq:2.90-r3-alpine-3.22.2@sha256:52e25fb2601156ab66f6a0872c180b285df7cafaa41267d8d65689f066490641
     container_name: dns-honeypot
     # dnsmasq is baked into the image, so the container starts without any network
     # at all — crucial because this container IS the local DNS path on boot.
