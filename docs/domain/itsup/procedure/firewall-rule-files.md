@@ -1,6 +1,6 @@
 ---
-description: Serve each computer's own Little Snitch rule file from an itsUP deployment — change the file in the private repository, let the host pull it, and confirm that the computer fetches the new version.
-activation_trigger: Use when an outbound firewall on a developer's Mac holds back or asks about a connection of a program that agents start or use, or when a program that runs on its own there gets a new path.
+description: Update a Mac's Little Snitch rule file in the private repository and verify the Mac receives it.
+activation_trigger: When a Mac needs a Little Snitch rule file served or updated through itsUP, including after a program changes path or a connection is held back.
 ---
 # Firewall Rule Files — Procedure
 
