@@ -6,25 +6,33 @@ activation_trigger: When a Mac needs a Little Snitch rule file served or updated
 
 ## Goal
 
-Every Mac with Little Snitch has the rules that agents and their tools need on
-it, kept in git, so that nobody answers prompts and the filter stays on. This
-procedure delivers the file. Little Snitch's own `.lsrules` format decides what
-a rule may say.
+A Mac on which Little Snitch asks about connections has the rules for the
+programs with a lasting signature that agents and services need there, kept in
+git. This procedure delivers the file. Little Snitch's own `.lsrules` format
+decides what a rule may say.
 
 ## Preconditions
 
-- The deployment serves its `GET /file` endpoint over HTTPS to the local network.
+- Little Snitch on that Mac asks. Where its silent mode allows and records, no
+  rule file is needed and none is made.
+- The deployment serves its `/file` endpoint over HTTPS to the local network and
+  answers `HEAD` as well as `GET` there. Little Snitch asks with `HEAD` whether
+  the file changed, and keeps the version it has when that is refused.
 - `itsup` works on this machine and both desired-state repositories are clean.
 - The `secrets/` repository is private. These files name home directories, so
   they go into no public repository.
 
 ## Steps
 
-1. **Find the program that started the connection.** What an agent runs counts as
-   the application the agent runs in; what a service runs counts as the service.
-   Take its code identity when it is signed with a team identifier, and its
-   resolved path otherwise. The file holds only such applications and services,
-   and lets them connect to any server.
+1. **Find the program Little Snitch judges.** Its alert names the connecting
+   program and how that is signed, and the signature decides whether a rule lasts:
+   - Signed by Apple or with a team identifier: name its code identity.
+   - Signed with one lasting certificate of another authority, such as the
+     computer's own: name its resolved path.
+   - Signed ad hoc, as programs from Homebrew are, or not at all: add no rule.
+     Little Snitch ties it to that one build, and it stops applying at the next
+     update. Tell the computer's owner, who chooses between answering after
+     updates and having Little Snitch allow and record.
 2. **Pull.** Run `itsup pull`.
 3. **Change the computer's file.** It is `little-snitch/<computer>.lsrules` in
    the `secrets/` repository. It stays unencrypted, because Little Snitch reads it
@@ -53,7 +61,8 @@ a rule may say.
 - **The address answers not-found:** the host has not pulled yet, or the path
   names another file. Read the reconcile run and the host's checkout.
 - **The file is served and the connection is still held:** the computer has not
-  fetched it yet, or the rule arrived disabled. Its developer updates the rule
-  group and turns "Disable new allow rules" off.
+  fetched it yet, the rule arrived disabled, or the program is signed ad hoc or not at all. The
+  access log of the host shows whether the computer fetched it. Its developer
+  updates the rule group and turns "Disable new allow rules" off.
 - **The computer is away from the local network:** it keeps the rules it has and
   fetches the next version when it is back.
