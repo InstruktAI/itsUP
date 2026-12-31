@@ -1,7 +1,5 @@
 ---
 description: 'Shared CI workflows and Renovate posture for itsUP, and why the repository keeps its deployment, validation, and fleet-image workflows local.'
-delivered_by:
-  - adopt-shared-workflows
 ---
 
 # Shared Workflows — Policy
