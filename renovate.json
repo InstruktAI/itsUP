@@ -1,21 +1,64 @@
 {
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
-  "description": "Images of the DNS and proxy stacks that itsUP itself declares. Dependabot covers Python packages and GitHub Actions.",
-  "extends": ["config:recommended", ":semanticCommits", ":automergeDisabled", "docker:pinDigests"],
-  "enabledManagers": ["docker-compose", "custom.regex"],
-  "ignorePaths": ["samples/**"],
-  "minimumReleaseAge": "3 days",
+  "description": "Dependency updates for itsUP: Python packages, GitHub Actions, and the DNS/proxy stack images itsUP declares. Extends the shared InstruktAI preset with auto-merge disabled because every merge to main deploys to the live host.",
+  "extends": [
+    "github>InstruktAI/workflows//renovate/default#v1",
+    "docker:pinDigests"
+  ],
+  "enabledManagers": [
+    "pep621",
+    "github-actions",
+    "docker-compose",
+    "renovate-config",
+    "custom.regex"
+  ],
+  "ignorePaths": [
+    "samples/**"
+  ],
   "minimumReleaseAgeBehaviour": "timestamp-optional",
   "customManagers": [
     {
       "customType": "regex",
       "description": "Images named literally in the proxy template",
-      "managerFilePatterns": ["/^tpl/docker-compose\\.yml\\.j2$/"],
+      "managerFilePatterns": [
+        "/^tpl/docker-compose\\.yml\\.j2$/"
+      ],
       "matchStrings": [
         "image: (?<depName>[\\w./-]+):(?<currentValue>[\\w.-]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?"
       ],
       "autoReplaceStringTemplate": "image: {{{depName}}}:{{{newValue}}}{{#if newDigest}}@{{{newDigest}}}{{/if}}",
       "datasourceTemplate": "docker"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Consume InstruktAI/workflows at its floating major tag (@v1/#v1) per ci-pipeline-conventions; only major releases warrant an update.",
+      "matchManagers": [
+        "github-actions",
+        "renovate-config"
+      ],
+      "matchPackageNames": [
+        "InstruktAI/workflows",
+        "/^InstruktAI\\/workflows\\//i"
+      ],
+      "matchUpdateTypes": [
+        "minor",
+        "patch",
+        "pin",
+        "pinDigest",
+        "digest"
+      ],
+      "enabled": false
+    },
+    {
+      "description": "Every merge to main triggers Deploy -> reconcile.yml -> /update-upstream/itsUP on the live host and itsUP has no unit test suite (ADR 0004), so nothing merges by itself; green updates carry needs-agent so the integrator settles them.",
+      "matchPackageNames": [
+        "*"
+      ],
+      "automerge": false,
+      "addLabels": [
+        "needs-agent"
+      ]
     }
   ]
 }

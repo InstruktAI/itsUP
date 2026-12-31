@@ -1,4 +1,4 @@
-.PHONY: help install install-runtime uninstall-runtime restart status lint format smoke clean
+.PHONY: help install install-runtime uninstall-runtime restart status lint format smoke test clean
 
 help: ## Show this help message
 	@echo 'Usage: make [target]'
@@ -33,6 +33,8 @@ lint: ## Run linter
 
 smoke: ## Start the CLI from the installed environment
 	@.venv/bin/itsup --help
+
+test: smoke ## Run repository verification check (CLI smoke; no test corpus per ADR 0004)
 
 clean: ## Remove generated artifacts and caches
 	find . -type d -name __pycache__ -exec rm -rf {} + 2>/dev/null || true
