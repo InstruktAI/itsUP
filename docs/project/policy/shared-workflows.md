@@ -14,7 +14,7 @@ delivered_by:
 - **Keep `renovate/desired-state.json` independent of the shared auto-merge preset.** Desired-state repositories deploy directly on merge and follow `project/itsup/adr/0011-image-updates-arrive-as-reviewed-pull-requests`, so their preset defines its own non-auto-merging rules.
 - **Keep four itsUP-owned workflows local.** Each encodes itsUP's own domain or fleet operations rather than generic CI craft, so `InstruktAI/workflows` does not fit:
   - `.github/workflows/reconcile.yml` (with `.github/workflows/client.ovpn`) owns the OpenVPN, SSH, and loopback API deployment plumbing for itsUP hosts; `InstruktAI/workflows` explicitly leaves itsUP deployment plumbing in this repository.
-  - `.github/workflows/deploy.yml` owns itsUP's post-CI self-update trigger, invoking `./.github/workflows/reconcile.yml` after `Test` succeeds on a push to `main`.
+  - `.github/workflows/deploy.yml` owns itsUP's post-CI self-update trigger, invoking `./.github/workflows/reconcile.yml` after `Test` succeeds on `main` (push or manual dispatch).
   - `.github/workflows/validate.yml` is the reusable check for itsUP desired-state repositories, running `itsup validate` against the caller's configuration — domain validation owned by this repository.
   - `.github/workflows/build.yml` is the reusable ARM64 container image build-and-push hub for the containerized fleet; `InstruktAI/workflows` provides no generic container image build-and-push workflow.
 
