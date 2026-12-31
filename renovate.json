@@ -32,6 +32,13 @@
   ],
   "packageRules": [
     {
+      "description": "Update uv.lock for in-range Python releases while keeping pyproject.toml lower bounds intact.",
+      "matchManagers": [
+        "pep621"
+      ],
+      "rangeStrategy": "update-lockfile"
+    },
+    {
       "description": "Consume InstruktAI/workflows at its floating major tag (@v1/#v1) per ci-pipeline-conventions; only major releases warrant an update.",
       "matchManagers": [
         "github-actions",
