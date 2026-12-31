@@ -14,7 +14,9 @@ decides what a rule may say.
 ## Preconditions
 
 - Little Snitch on that Mac asks. Where its silent mode allows and records, no
-  rule file is needed and none is made.
+  rule file is needed and none is made: silent mode lets through what no rule
+  matches, and an allow rule that matches a program whose signature does not
+  satisfy it still raises an alert and holds the program back.
 - The deployment serves its `/file` endpoint over HTTPS to the local network and
   answers `HEAD` as well as `GET` there. Little Snitch asks with `HEAD` whether
   the file changed, and keeps the version it has when that is refused.
@@ -64,5 +66,10 @@ decides what a rule may say.
   fetched it yet, the rule arrived disabled, or the program is signed ad hoc or not at all. The
   access log of the host shows whether the computer fetched it. Its developer
   updates the rule group and turns "Disable new allow rules" off.
+- **The Mac is in silent mode and still asks about a program or holds it back:**
+  an allow rule matches the program, or the application that starts it, and the
+  program's signature does not satisfy the rule. A rule in the served file does
+  not help. With their owner's word and after a backup, switch those allow rules
+  off on that Mac; `littlesnitch export-model` shows them.
 - **The computer is away from the local network:** it keeps the rules it has and
   fetches the next version when it is back.
