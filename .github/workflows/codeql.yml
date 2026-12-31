@@ -46,4 +46,3 @@ jobs:
     uses: InstruktAI/workflows/.github/workflows/codeql.yml@v1
     with:
       languages: '["actions", "javascript-typescript", "python"]'
-      upload: false
