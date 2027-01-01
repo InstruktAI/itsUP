@@ -43,12 +43,20 @@ interpreter binding, root resolution, and PATH exposure.
 - A user-PATH symlink `~/.local/bin/itsup` → `<repo>/.venv/bin/itsup`, created by
   `make install` — the canonical global invocation: the bare `itsup` from any
   directory.
+- Pre-generated Bash and zsh completion scripts at
+  `<repo>/.venv/share/itsup/completions/itsup.{bash,zsh}`, produced from
+  `<repo>/.venv/bin/itsup` by `bin/generate-completions.sh` (invoked by
+  `make install`, production self-update, and `make completions`).
 - For development, run project tools with `uv run` (no activation needed); shell
-  completion lives in `bin/itsup-completion.sh` (bash + zsh, self-inits compinit).
-  An interactive `make install` prints the completion `source` line to add to a
-  shell rc; a non-interactive one (an agent/provisioning) inspects the environment
-  and wires it in automatically (into `~/.config/zsh/init.local.zsh` if present,
-  else the shell rc). Neither is required to run `itsup`.
+  completion loads through `bin/itsup-completion.sh`, a shell-only hook that
+  resolves its own checkout directory (independent of cwd, including paths with
+  spaces) and sources the matching pre-generated script without invoking `itsup`
+  or Python at terminal startup (preserving zsh `compinit` self-init and Click's
+  Bash 4.4+ minimum). An interactive `make install` prints the completion
+  `source` line to add to a shell rc; a non-interactive one (an
+  agent/provisioning) inspects the environment and wires it in automatically
+  (into `~/.config/zsh/init.local.zsh` if present, else the shell rc). Neither
+  is required to run `itsup`.
 - All data access (`projects/`, `secrets/`, `upstream/`, `tpl/`,
   `projects/itsup.yml`, …) resolved beneath `root()`.
 
@@ -56,10 +64,12 @@ interpreter binding, root resolution, and PATH exposure.
 
 - Entry point: `pyproject.toml` `[project.scripts] itsup = "itsup.cli:main"`.
 - Root resolution: `lib/paths.py:root()`.
-- Project install via `uv sync` (mints the console-script) + the
-  `~/.local/bin/itsup` PATH symlink + `ITSUP_ROOT` wiring: `bin/install.sh`
-  (`make install`); host integration lives in `bin/install-bringup.sh`
-  (`make install-runtime`).
+- Project install via `uv sync` (mints the console-script) + completion
+  generation + the `~/.local/bin/itsup` PATH symlink + `ITSUP_ROOT` wiring:
+  `bin/install.sh` (`make install`); host integration lives in
+  `bin/install-bringup.sh` (`make install-runtime`).
+- Shell completion generator and loader: `bin/generate-completions.sh`
+  (`make completions`) and `bin/itsup-completion.sh`.
 
 ## Invariants
 
@@ -90,6 +100,14 @@ interpreter binding, root resolution, and PATH exposure.
    (or the venv python) with `ITSUP_ROOT` set; interactive users and agents reach
    the bare `itsup` through the global symlink. Developers run project tools via
    `uv run` and opt into completion via `source bin/itsup-completion.sh`.
+6. **Shell startup never invokes `itsup`.** Sourcing `bin/itsup-completion.sh`
+   only sources the pre-generated completion script from
+   `.venv/share/itsup/completions/` and never runs `itsup` or imports Python;
+   `itsup` is invoked only when the user requests completion with Tab. Missing
+   generated scripts leave shell startup quiet and usable with no fallback
+   regeneration. Generation writes via temporary files and replaces targets only
+   after both scripts succeed and are non-empty, preserving previously usable
+   scripts on failure.
 
 ## Primary flows
 
@@ -99,7 +117,8 @@ interpreter binding, root resolution, and PATH exposure.
 flowchart TD
     A[make install] --> B["uv sync into .venv<br/>installs the project + deps from uv.lock"]
     B --> C[.venv/bin/itsup console-script<br/>venv shebang baked in, cwd-independent]
-    C --> D["symlink ~/.local/bin/itsup → .venv/bin/itsup<br/>bare itsup, global, from any cwd"]
+    C --> D["bin/generate-completions.sh<br/>.venv/share/itsup/completions/itsup.{bash,zsh}"]
+    D --> E["symlink ~/.local/bin/itsup → .venv/bin/itsup<br/>bare itsup, global, from any cwd"]
 ```
 
 `ITSUP_ROOT` wiring into the systemd/launchd units is installed separately by
@@ -119,6 +138,7 @@ operates on its own repo. Runtime callers invoke the absolute
 
 `git reset --hard origin/main` → `uv sync --no-dev` (re-mints the console-script on
 entry-point changes, installs runtime deps from `uv.lock`, prunes to the lock) →
+`bin/generate-completions.sh` (refreshes `.venv/share/itsup/completions/itsup.{bash,zsh}`) →
 `itsup apply` (deploys DNS, proxy, and all upstream projects sequentially) →
 restart API. Every runtime `itsup` call is the absolute `<repo>/.venv/bin/itsup`
 console-script.
@@ -138,6 +158,13 @@ console-script.
 - **`~/.local/bin` not on `PATH`.** The bare `itsup` is not found from outside the
   repo. The absolute `<repo>/.venv/bin/itsup` always works; `make install` surfaces
   when `~/.local/bin` is absent from `PATH` so the user can add it.
+- **Generated completion scripts missing (before `make install` or after a manual
+  `uv sync` / `.venv` recreate).** Sourcing `bin/itsup-completion.sh` stays
+  quiet and leaves the shell usable without invoking `itsup`. Run
+  `make completions` (or `make install`) to generate them.
+- **Completion generation fails during install, `make completions`, or
+  self-update.** `bin/generate-completions.sh` surfaces the error and exits
+  non-zero without replacing any previously usable completion scripts.
 
 ## See Also
 

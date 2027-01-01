@@ -118,11 +118,13 @@ API-key endpoints.
 `GET /update-upstream/itsUP` triggers `_handle_itsup_update`: in
 `PYTHON_ENV=production` it **`git fetch origin main` + `git reset --hard
 origin/main`** (destructive — discards local changes to the itsUP checkout),
-syncs dependencies, runs `.venv/bin/itsup apply` (which deploys DNS, proxy, and
-all upstream projects sequentially, collecting failures so every target gets its
-turn), and then restarts the API. A deployment or genuine restart failure alerts
-once through `alert.command`, while the expected `SIGTERM` during the API's own
-restart produces no alert. This is the unattended self-update path.
+syncs dependencies, runs `bin/generate-completions.sh` to refresh the
+pre-generated shell completion scripts (`project/itsup/design/itsup-cli`), runs
+`.venv/bin/itsup apply` (which deploys DNS, proxy, and all upstream projects
+sequentially, collecting failures so every target gets its turn), and then
+restarts the API. A deployment or genuine restart failure alerts once through
+`alert.command`, while the expected `SIGTERM` during the API's own restart
+produces no alert. This is the unattended self-update path.
 
 After the dependency sync — on Linux only, where the container host runs — the
 self-update **detects** whether the delivery left the host's installed systemd
