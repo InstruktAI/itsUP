@@ -12,9 +12,12 @@ from typing import Callable, Optional
 
 from instrukt_ai_logging import get_logger
 
-from .constants import OPENSNITCH_DB
+from .constants import OPENSNITCH_ARPA_DENY_RULES, OPENSNITCH_DB
 
 logger = get_logger(f"itsup.{__name__}")
+
+# SQL filter selecting rows recorded by the reverse-DNS deny rule; bind OPENSNITCH_ARPA_DENY_RULES
+_ARPA_DENY_FILTER = f"rule IN ({', '.join('?' for _ in OPENSNITCH_ARPA_DENY_RULES)})"
 
 
 class OpenSnitchIntegration:
@@ -43,7 +46,7 @@ class OpenSnitchIntegration:
 
     def get_recent_block_count(self, hours: int = 24) -> int:
         """
-        Get count of blocks from 0-deny-arpa-53 rule in last N hours.
+        Get count of blocks from the reverse-DNS deny rule in last N hours.
 
         Args:
             hours: Number of hours to look back
@@ -55,12 +58,12 @@ class OpenSnitchIntegration:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
             cursor.execute(
-                """
+                f"""
                 SELECT COUNT(*) FROM connections
-                WHERE rule = '0-deny-arpa-53'
+                WHERE {_ARPA_DENY_FILTER}
                 AND time > strftime('%s', 'now', ?)
             """,
-                (f"-{hours} hours",),
+                (*OPENSNITCH_ARPA_DENY_RULES, f"-{hours} hours"),
             )
             count = cursor.fetchone()[0]
             conn.close()
@@ -79,11 +82,14 @@ class OpenSnitchIntegration:
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
-            cursor.execute("""
+            cursor.execute(
+                f"""
                 SELECT DISTINCT dst_host, dst_ip
                 FROM connections
-                WHERE rule = '0-deny-arpa-53'
-            """)
+                WHERE {_ARPA_DENY_FILTER}
+            """,
+                OPENSNITCH_ARPA_DENY_RULES,
+            )
             rows = cursor.fetchall()
             conn.close()
             return rows
@@ -108,14 +114,14 @@ class OpenSnitchIntegration:
         try:
             conn = sqlite3.connect(self.db_path)
             cursor = conn.cursor()
-            cursor.execute("SELECT MAX(time) FROM connections WHERE rule = '0-deny-arpa-53'")
+            cursor.execute(f"SELECT MAX(time) FROM connections WHERE {_ARPA_DENY_FILTER}", OPENSNITCH_ARPA_DENY_RULES)
             last_time = cursor.fetchone()[0] or ""
             conn.close()
             if last_time:
                 logger.info(f"📋 OpenSnitch: Resuming from last block at {last_time}")
             else:
                 logger.info(
-                    "📋 OpenSnitch: No previous blocks found - will monitor for new ones (rule: 0-deny-arpa-53)"
+                    "📋 OpenSnitch: No previous reverse-DNS blocks found - will monitor for new ones"
                 )
         except Exception as e:
             logger.error(f"⚠️  OpenSnitch: Could not read database - {e}")
@@ -129,14 +135,14 @@ class OpenSnitchIntegration:
                 cursor = conn.cursor()
 
                 cursor.execute(
-                    """
+                    f"""
                     SELECT time, dst_host
                     FROM connections
                     WHERE time > ?
-                    AND rule = '0-deny-arpa-53'
+                    AND {_ARPA_DENY_FILTER}
                     ORDER BY time ASC
                 """,
-                    (last_time,),
+                    (last_time, *OPENSNITCH_ARPA_DENY_RULES),
                 )
 
                 rows = cursor.fetchall()

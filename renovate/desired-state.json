@@ -1,0 +1,53 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "description": "Updates for an itsUP desired-state repository. Every merge to its main branch deploys, so updates arrive per project and never merge by themselves.",
+  "extends": ["config:recommended", ":semanticCommits", ":automergeDisabled"],
+  "ignorePaths": [],
+  "minimumReleaseAge": "3 days",
+  "minimumReleaseAgeBehaviour": "timestamp-optional",
+  "prConcurrentLimit": 0,
+  "prHourlyLimit": 0,
+  "additionalBranchPrefix": "{{parentDir}}-",
+  "semanticCommitScope": "{{parentDir}}",
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Traefik version in itsup.yml",
+      "managerFilePatterns": ["/^itsup\\.yml$/"],
+      "matchStrings": ["\\n  traefik: (?<currentValue>v[\\d.]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?"],
+      "autoReplaceStringTemplate": "\n  traefik: {{{newValue}}}{{#if newDigest}}@{{{newDigest}}}{{/if}}",
+      "depNameTemplate": "traefik",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "CrowdSec version in itsup.yml",
+      "managerFilePatterns": ["/^itsup\\.yml$/"],
+      "matchStrings": ["\\n  crowdsec: (?<currentValue>v[\\d.]+)(?:@(?<currentDigest>sha256:[a-f0-9]+))?"],
+      "autoReplaceStringTemplate": "\n  crowdsec: {{{newValue}}}{{#if newDigest}}@{{{newDigest}}}{{/if}}",
+      "depNameTemplate": "crowdsecurity/crowdsec",
+      "datasourceTemplate": "docker"
+    },
+    {
+      "customType": "regex",
+      "description": "CrowdSec Traefik plugin version in itsup.yml",
+      "managerFilePatterns": ["/^itsup\\.yml$/"],
+      "matchStrings": ["\\n  crowdsec_bouncer: (?<currentValue>v[\\d.]+)"],
+      "depNameTemplate": "maxlerebourg/crowdsec-bouncer-traefik-plugin",
+      "datasourceTemplate": "github-releases"
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "Deploy the image that was reviewed, whatever its tag points at later.",
+      "matchDatasources": ["docker"],
+      "pinDigests": true
+    },
+    {
+      "description": "Versions in itsup.yml belong to the proxy stack.",
+      "matchFileNames": ["itsup.yml"],
+      "additionalBranchPrefix": "proxy-",
+      "semanticCommitScope": "proxy"
+    }
+  ]
+}

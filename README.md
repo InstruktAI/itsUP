@@ -5,8 +5,8 @@
 [![Linting: pylint](https://img.shields.io/badge/linting-pylint-yellowgreen)](https://github.com/pylint-dev/pylint)
 [![Type checking: mypy](https://img.shields.io/badge/type%20checking-mypy-blue)](http://mypy-lang.org/)
 [![License: GPL-3.0](https://img.shields.io/badge/License-GPL%203.0-blue.svg)](https://www.gnu.org/licenses/gpl-3.0)
-[![Tests: 87 passing](https://img.shields.io/badge/tests-87%20passing-brightgreen)](https://github.com/Morriz/itsUP)
-[![Code quality: 9.96/10](https://img.shields.io/badge/code%20quality-9.96%2F10-brightgreen)](https://github.com/Morriz/itsUP)
+[![Tests: 87 passing](https://img.shields.io/badge/tests-87%20passing-brightgreen)](https://github.com/InstruktAI/itsUP)
+[![Code quality: 9.96/10](https://img.shields.io/badge/code%20quality-9.96%2F10-brightgreen)](https://github.com/InstruktAI/itsUP)
 
 _Lean, secure, automated, zero downtime<sup>\*</sup>, poor man's infra for services running in docker._
 
@@ -142,6 +142,10 @@ itsUP generates and manages `proxy/docker-compose.yml` which operates Traefik in
 itsUP generates and manages `upstream/{project}/docker-compose.yml` files to deploy container workloads based on your project configurations in `projects/{project}/`. Each project has a `docker-compose.yml` (service definitions) and `itsup-project.yml` (ingress routing + egress network segmentation).
 This centralizes and abstracts away the plethora of custom docker compose setups that are mostly uniform in their approach anyway, so controlling their artifacts from a project-based structure makes a lot of sense.
 
+### Keeping images current
+
+Extend the [Renovate](https://docs.renovatebot.com) preset that itsUP ships in the `renovate.json` of your projects repository (`itsup init` seeds it), and install the Renovate app on that repository. Each available update then arrives as a pull request that pins the image to its digest. Nothing merges automatically, because every merge deploys. Call [`validate.yml`](.github/workflows/validate.yml) from a workflow in that repository to check those pull requests first.
+
 ### <sup>\*</sup>Zero downtime?
 
 Like with all docker orchestration platforms (even Kubernetes) this is dependent on the containers:
@@ -154,10 +158,11 @@ Like with all docker orchestration platforms (even Kubernetes) this is dependent
 
 itsUP implements smart change detection that only performs rollouts when necessary:
 
-- Compares Docker Compose config hashes (stored in container labels)
+- Compares each running container with its Docker Compose config hash and local image
 - Detects image updates, environment changes, volume changes, etc.
 - Skips rollout if nothing changed (instant operation)
 - Automatically performs zero-downtime rollout when changes detected
+- Restarts a service in place when it has volumes, or when only one container of it can exist (fixed IP address, `container_name` or published host port)
 
 **Rollout Process:**
 
@@ -207,7 +212,7 @@ The `itsup` CLI is the main interface for managing your infrastructure. It provi
 itsup init                           # Initialize installation (clone repos, copy samples, setup git integration)
 
 # Orchestrated Operations
-itsup run                            # Run complete stack (orchestrated: dns→proxy→api→monitor in report-only mode)
+itsup run                            # Run complete stack (orchestrated: dns→proxy→api→monitor, in its persisted mode)
 
 # Stack-Specific Operations
 # Every stack follows the same pattern: up, down, restart, logs [service]
@@ -300,7 +305,7 @@ itsUP separates what you read from what it records:
 
 **Smart Behavior:**
 
-- `apply` command uses config hash comparison - only performs rollouts when changes detected
+- `apply` command compares config hash and image - only performs rollouts when changes detected
 - Tab completion for project names, docker compose commands, and service names
 - All commands work from project root (no need to cd into directories)
 - Zero-downtime rollouts only happen when actual changes detected
@@ -313,12 +318,12 @@ itsUP separates what you read from what it records:
 
 **Orchestrated vs Stack Operations:**
 
-- `itsup run` = Full orchestrated startup (dns→proxy→api→monitor in report-only mode) in correct dependency order
+- `itsup run` = Full orchestrated startup (dns→proxy→api→monitor) in correct dependency order
 - `itsup dns up` = Stack-specific operation (just DNS)
 - `itsup proxy up` = Stack-specific operation (just proxy)
 - Different semantics: `run` does everything, stack commands are surgical
 
-**Note**: `itsup run` starts the monitor in report-only mode (detection without blocking). For full protection with blocking, use `itsup monitor start`.
+**Note**: `itsup run` starts the monitor in the mode last set with `itsup monitor start`, and in blocking mode when none was set. Switch with `itsup monitor start` or `itsup monitor start --report-only`.
 
 ### Utility scripts
 
@@ -387,7 +392,7 @@ journalctl -u itsup-monitor
 itsup monitor report
 ```
 
-**Note**: `itsup run` automatically starts the monitor in report-only mode for safe operation during infrastructure startup. To enable active blocking, explicitly run `itsup monitor start`.
+**Note**: `itsup run` keeps the monitor's mode across restarts and reboots: blocking unless `itsup monitor start --report-only` chose detection only. Installations upgraded from a version whose `itsup run` forced report-only still hold `MONITOR_FLAGS=--report-only` and stay in report-only until `itsup monitor start` switches them to blocking. Check the mode with `cat .itsup-monitor.env`.
 
 **📖 For complete documentation, see [monitor/README.md](monitor/README.md)**
 
@@ -421,7 +426,7 @@ itsUP uses separate git repositories for configuration and secrets management:
 **Clone itsUP:**
 
 ```bash
-git clone https://github.com/Morriz/itsUP.git
+git clone https://github.com/InstruktAI/itsUP.git
 cd itsUP
 ```
 

@@ -2,6 +2,7 @@
 import os
 import platform
 import shutil
+import signal
 import subprocess
 import sys
 from functools import cache
@@ -20,10 +21,14 @@ from instrukt_ai_logging import get_logger
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), "..")))
 
 from lib import supervisor
-from lib.alerting import DRIFT_UNITS_CSV_SEPARATOR, DRIFT_UNITS_FLAG
+from lib.alerting import (
+    DRIFT_UNITS_CSV_SEPARATOR,
+    DRIFT_UNITS_FLAG,
+    UPDATE_UNIT_IDENTITY_PREFIX,
+    notify_deploy_failure,
+)
 from lib.auth import verify_apikey
 from lib.data import list_projects
-from lib.deploy import deploy_dns_stack, deploy_proxy_stack
 from lib.log_setup import configure_daemon_logging
 from lib.paths import root
 from lib.reconcile import reconcile
@@ -47,7 +52,7 @@ UNIT_DRIFT_DETECTED_LOG = (
     "Unit-template drift detected (%s); run `make install-runtime` to install the delivered templates"
 )
 UNIT_DRIFT_CHECK_RAISED_LOG = "Unit-drift check raised: %s"
-ITSUP_PUBLIC_REPO_URL = "https://github.com/Morriz/itsUP.git"
+ITSUP_PUBLIC_REPO_URL = "https://github.com/InstruktAI/itsUP.git"
 GIT_FETCH_TIMEOUT_SECONDS = 60
 GIT_RESET_TIMEOUT_SECONDS = 30
 ALLOWED_FILE_CONTENT_TYPES = {".lsrules": "application/json"}
@@ -66,17 +71,46 @@ def _uv_bin() -> str:
     return uv_path
 
 
+def _run_itsup_apply(env: dict[str, str], project: str | None = None) -> None:
+    """Run `itsup apply [project]`, logging output and preserving stderr on failure."""
+    cmd = [str(root() / ".venv" / "bin" / "itsup"), "apply"]
+    if project is not None:
+        cmd.append(project)
+    result = subprocess.run(cmd, env=env, capture_output=True, text=True, check=False)
+    if result.stdout and result.stdout.strip():
+        logger.info("apply stdout:\n%s", result.stdout.strip())
+    if result.returncode != 0:
+        if result.stderr and result.stderr.strip():
+            logger.error("apply stderr:\n%s", result.stderr.strip())
+        raise subprocess.CalledProcessError(result.returncode, cmd, output=result.stdout, stderr=result.stderr)
+    if result.stderr and result.stderr.strip():
+        logger.info("apply stderr:\n%s", result.stderr.strip())
+
+
+def _failure_detail(exc: Exception) -> str:
+    if isinstance(exc, subprocess.CalledProcessError) and exc.stderr and exc.stderr.strip():
+        return exc.stderr.strip()
+    return str(exc)
+
+
 def _handle_update_upstream(project: str, service: str = None) -> None:
     """Handle incoming requests to update the upstream - delegates to itsup apply command"""
+    target = f"{project}/{service}" if service else project
     try:
-        logger.info(f"Updating {project} via webhook...")
+        logger.info(f"Updating {target} via webhook...")
         # Use the CLI command which has all the logic. Pass ITSUP_ROOT so the
         # child itsup resolves the same install root regardless of the API's env.
         env = {**os.environ, "ITSUP_ROOT": str(root())}
-        subprocess.run([str(root() / ".venv" / "bin" / "itsup"), "apply", project], check=True, env=env)
-        logger.info(f"✓ {project} updated successfully")
-    except subprocess.CalledProcessError as e:
-        logger.info(f"✗ Failed to update {project}: {e}")
+        _run_itsup_apply(env, project)
+        logger.info(f"✓ {target} updated successfully")
+    except Exception as e:
+        detail = _failure_detail(e)
+        logger.error("✗ Failed to update %s: %s", target, detail)
+        notify_deploy_failure(
+            f"image update for {target}",
+            detail,
+            unit_identity=f"{UPDATE_UNIT_IDENTITY_PREFIX}{project}",
+        )
         raise
 
 
@@ -201,23 +235,47 @@ def _handle_itsup_update() -> None:
 
             _check_and_alert_unit_drift(env)
 
-        # Deploy infrastructure stacks with smart rollout
-        logger.info("Deploying DNS stack...")
-        deploy_dns_stack()
+        # Apply all stacks and upstream projects (dns, proxy, then projects in
+        # topological order, collecting failures so every target gets its turn).
+        logger.info("Deploying all stacks and upstream projects...")
+        _run_itsup_apply(env)
+    except Exception as e:
+        detail = _failure_detail(e)
+        logger.error("✗ Failed to update itsUP: %s", detail)
+        notify_deploy_failure(
+            "itsUP self-update",
+            detail,
+            unit_identity=f"{UPDATE_UNIT_IDENTITY_PREFIX}itsUP",
+        )
+        raise
 
-        logger.info("Deploying proxy stack (regenerates artifacts + zero-downtime rollout)...")
-        deploy_proxy_stack()
-
-        # Apply all upstream project changes
-        logger.info("Deploying all upstream projects...")
-        subprocess.run([str(root() / ".venv" / "bin" / "itsup"), "apply"], check=True, env=env)
-
-        # Restart API to pick up new code
+    # Restart API to pick up new code. Under systemd (KillMode=control-group)
+    # and launchd (kickstart -k), restarting this unit sends SIGTERM to the
+    # restart subprocess itself; that signal means the restart took effect, not
+    # a self-update failure.
+    try:
         logger.info("Restarting API server")
         supervisor.restart(Unit.API)
-
+    except subprocess.CalledProcessError as e:
+        if e.returncode == -signal.SIGTERM:
+            logger.info("API restart signal received; supervisor is replacing this process")
+            return
+        detail = _failure_detail(e)
+        logger.error("✗ Failed to restart API after self-update: %s", detail)
+        notify_deploy_failure(
+            "itsUP self-update",
+            detail,
+            unit_identity=f"{UPDATE_UNIT_IDENTITY_PREFIX}itsUP",
+        )
+        raise
     except Exception as e:
-        logger.info(f"✗ Failed to update itsUP: {e}")
+        detail = _failure_detail(e)
+        logger.error("✗ Failed to restart API after self-update: %s", detail)
+        notify_deploy_failure(
+            "itsUP self-update",
+            detail,
+            unit_identity=f"{UPDATE_UNIT_IDENTITY_PREFIX}itsUP",
+        )
         raise
 
 
@@ -285,9 +343,14 @@ def redirect_handler(url: str) -> RedirectResponse:
     return RedirectResponse(url=url, status_code=307)
 
 
+@app.head("/file", response_class=FileResponse)
 @app.get("/file", response_class=FileResponse)
 def file_handler(path: str) -> FileResponse:
-    """Serve an allowlisted local file through the proxy-gated endpoint."""
+    """Serve an allowlisted local file through the proxy-gated endpoint.
+
+    HEAD answers with the same headers and no body: Little Snitch asks that way
+    whether a subscribed rule file changed, and fetches it only after an answer.
+    """
     file_path = Path(path)
     if file_path.suffix not in ALLOWED_FILE_EXTENSIONS:
         raise HTTPException(status_code=HTTPStatus.FORBIDDEN)

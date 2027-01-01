@@ -34,6 +34,10 @@ versions:
   crowdsec_bouncer: v1.6.0
 
 # Ops failure alerting (optional): itsUP composes the alert, you own the
-# transport. Unset (the default) is a clean no-op. See docs/project/spec/itsup-config.md#alert-command.
+# transport. Unset (the default) is a clean no-op. Pass credentials via
+# alert.env rather than alert.command arguments so secret values stay out of
+# the process list. See docs/project/spec/itsup-config.md#alert-command.
 # alert:
-#   command: '${TRANSPORT_BIN} --to ops-channel'
+#   command: '/usr/local/bin/notify-ops --to ops-channel'
+#   env:
+#     ALERT_TOKEN: '${ALERT_TOKEN}'

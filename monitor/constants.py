@@ -16,8 +16,14 @@ load_dotenv(os.path.join(PROJECT_ROOT, ".env"))
 # File Paths
 LOG_FILE = os.path.join(PROJECT_ROOT, "logs", "monitor.log")
 OPENSNITCH_DB = os.getenv("OPENSNITCH_DB", "/var/lib/opensnitch/opensnitch.sqlite3")
+# Names the reverse-DNS deny rule is recorded under: the repository's rule file
+# (opensnitch/0-deny-arpa-53.json) and the copy installed on the container host.
+# The OpenSnitch DB keeps whichever name the rule had when a block was recorded.
+OPENSNITCH_ARPA_DENY_RULES = ("0-deny-arpa-53", "0-deny-always-arpa-53")
 BLACKLIST_FILE = os.path.join(PROJECT_ROOT, "data", "blacklist", "blacklist-outbound-ips.txt")
 WHITELIST_FILE = os.path.join(PROJECT_ROOT, "data", "whitelist", "whitelist-outbound-ips.txt")
+# Curated in git and replaced on update; operators add local entries to WHITELIST_FILE
+KNOWN_GOOD_FILE = os.path.join(PROJECT_ROOT, "data", "whitelist", "known-good-ips.txt")
 DNS_REGISTRY_FILE = os.path.join(PROJECT_ROOT, "data", "dns-registry.json")
 
 # Container Names
@@ -39,12 +45,16 @@ RECENT_CONNECTIONS_BUFFER_SIZE = 100  # Keep last 100 direct connections in memo
 
 # Network Configuration
 SERVER_PORTS = {8443}  # Traefik's listening port (inbound traffic indicator)
-DOCKER_NETWORK_CIDR = "172.0.0.0/8"  # Docker internal network range
+# Docker bridge interfaces: the default bridge and every user-defined network,
+# whatever address pool the Docker daemon assigned them
+CONTAINER_INTERFACES = ("docker0", "br-+")
+# Source range older versions matched on; only used to remove their rules
+LEGACY_DOCKER_NETWORK_CIDR = "172.0.0.0/8"
 
 # iptables Configuration
-IPTABLES_CHAIN = "DOCKER-USER"  # Chain where rules are inserted
+IPTABLES_CHAIN = "DOCKER-USER"  # Docker's hook chain; jumps to MONITOR_CHAIN per bridge interface
+MONITOR_CHAIN = "ITSUP-EGRESS"  # Monitor-owned chain: LOG rule first, then per-IP DROP rules
 IPTABLES_LOG_PREFIX = "[CONTAINER-TCP] "  # Prefix for kernel log entries
-IPTABLES_DROP_COMMENT = "BLOCKED-CONTAINER-IP"  # Comment for DROP rules
 
 # Private IP Ranges (RFC 1918 + link-local)
 # These IPs are excluded from threat detection

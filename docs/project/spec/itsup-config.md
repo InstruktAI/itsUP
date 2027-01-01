@@ -67,6 +67,11 @@ sample is `samples/projects/itsup.yml`):
 | `backup.s3.bucket` | str | no | `samples/projects/itsup.yml` | Target bucket (typically `${AWS_S3_BUCKET}`). |
 | `schemaVersion` | str | no | `lib/migrations.py:24,38` | Config schema version, owned by the migration machinery — see `project/itsup/spec/schema-migration`. |
 
+`versions.traefik` and `versions.crowdsec` are placed after the image name as
+written, so each may carry a digest: `<tag>@sha256:<digest>`. The preset
+`renovate/desired-state.json` finds and updates the three `versions` entries by
+their position in this file: indented by two spaces, unquoted, one per line.
+
 CrowdSec credentials are infrastructure secrets, not `projects/itsup.yml`
 fields. `CROWDSEC_APIKEY` comes from `secrets/itsup.{enc.txt|txt}` and is mounted
 into Traefik as a Compose secret. The optional `CROWDSEC_CAPI_MACHINE_ID` and
@@ -86,6 +91,7 @@ repository knows or names a transport.
 |-----|------|----------|---------|
 | `alert` | map | no | Ops failure-alerting settings. |
 | `alert.command` | str | no (default: unset) | Command template run for each composed alert. Unset — key, map, or file absent — is a valid configuration: no command runs, the suppressed alert is recorded in the journal, and the composer exits successfully. |
+| `alert.env` | map[str, str] | no | Explicit environment variables injected into the alert command process. Keys must be valid environment variable names and may not override `ITSUP_ALERT_UNIT`; values are strings whose `${VAR}` placeholders resolve from infrastructure secrets (`secrets/itsup.{enc.txt\|txt}`). |
 
 Contract of the template:
 
@@ -94,17 +100,24 @@ Contract of the template:
   placeholder resolves inside the argument that carries it, so a value holding
   whitespace or shell metacharacters stays one argument and can never introduce
   another argument or command.
-- **`${VAR}` placeholders resolve from the itsUP infrastructure secrets**
-  (`secrets/itsup.{enc.txt|txt}`, loaded per-context — see
-  `project/itsup/spec/secrets-management`). A token-bearing transport therefore holds
-  its credential in the secrets file and only its placeholder in
-  `projects/itsup.yml`.
-- **A malformed or unresolvable command fails at the boundary, before any child
-  process starts.** `alert.command` is valid only when it is a non-empty string
-  that splits to a non-empty argument vector and every `${VAR}` it names resolves
-  to a non-empty secret. A value that is not a string, splits to nothing, or
-  references an absent secret is rejected with a diagnostic naming the offending
-  key or placeholder — it is never silently substituted with an empty value.
+- **Pass credentials through `alert.env`, not `alert.command` arguments.**
+  `${VAR}` placeholders in both `alert.env` and `alert.command` resolve from
+  the itsUP infrastructure secrets (`secrets/itsup.{enc.txt|txt}`, loaded
+  per-context — see `project/itsup/spec/secrets-management`). Declaring
+  credentials in `alert.env` delivers them solely in the child process
+  environment so secret values never appear in process arguments visible in the
+  process list, while injecting only explicitly declared variables rather than
+  every infrastructure secret. `${VAR}` in `alert.command` continues to resolve
+  inside its argument token for non-secret values and existing configurations.
+- **A malformed or unresolvable configuration fails at the boundary, before any
+  child process starts.** `alert.command` is valid only when it is a non-empty
+  string that splits to a non-empty argument vector; `alert.env`, when present,
+  must be a mapping of valid environment variable names (excluding the reserved
+  `ITSUP_ALERT_UNIT`) to string values; and every `${VAR}` named in
+  `alert.command` or `alert.env` must resolve to a non-empty secret. Both alert
+  dispatch and `make status` enforce this boundary fail-closed with a
+  diagnostic naming the offending key or placeholder — never silently
+  substituting an empty value and never emitting a resolved secret.
   This is the one place `${VAR}` does **not** follow itsUP's compose-passthrough
   behaviour, because the resolved value is executed rather than passed to a
   container: an empty substitution there would run a different command than the
@@ -112,7 +125,15 @@ Contract of the template:
 - **The alert body arrives on the command's standard input**; it is never
   interpolated into an argument. The failed unit's identity is additionally
   available to the command as `ITSUP_ALERT_UNIT` in its environment.
-- **Secret values never enter an alert body** — names at most.
+- **Failed runs surface bounded, secret-safe diagnostics.** When `alert.command`
+  fails to execute, times out, or exits non-zero, itsUP captures bounded
+  single-line diagnostic detail from the failure (preferring standard error,
+  falling back to standard output when standard error is blank, and using only
+  the OS error description on spawn failure) and surfaces it in logs, journal
+  output, `.itsup-alert-state.json`, and `make status`. Every resolved secret
+  value (and its URL-encoded forms) is redacted across the full captured output
+  before truncation so no resolved secret value reaches an alert body,
+  diagnostic, log, or state file — names at most.
 
 
 ### Override-merge model

@@ -37,6 +37,11 @@ from any machine, so the container host reconciles the running stack to the new 
    executable host command. Artifact generation mirrors `files/` into the generated upstream
    stack, so deployable payload belongs there and nowhere else.
 
+   Write an image from another publisher as `<name>:<tag>@sha256:<digest>`. The digest
+   makes every apply deploy the image that was reviewed, even when its tag has moved. An
+   image that our own pipeline releases through a floating tag keeps that tag alone. How
+   existing references move forward is owned by `itsup/procedure/image-maintenance`.
+
 4. **Edit secrets non-interactively.** To change a secret, `itsup decrypt <name>` writes the
    plaintext `secrets/<name>.txt` and prints its path (usable from any working directory); edit
    it, then `itsup encrypt <name> --delete` re-encrypts to `<name>.enc.txt` and removes the
@@ -56,9 +61,12 @@ from any machine, so the container host reconciles the running stack to the new 
    projects or secrets repo triggers a host reconcile through the shared GitHub Actions
    workflow (`Reconcile itsUP`), with the nightly apply as the scheduled backstop; the
    change is live once the host applies it. Verify the triggered run succeeded (`gh run
-   list` on the config repo) rather than assuming it. This is the normal completion point
-   for desired-state authoring; do not follow a successful push with a manual apply merely
-   to accelerate or observe reconciliation.
+   list` on the config repo) rather than assuming it. A green run means the push was
+   accepted by the host, not that the apply has finished or succeeded; if the reconcile
+   fails, the failure arrives as an alert through the installation's configured
+   `alert.command`. This is the normal completion point for desired-state authoring; do not
+   follow a successful push with a manual apply merely to accelerate or observe
+   reconciliation.
 
 ## Outputs
 

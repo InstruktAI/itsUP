@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools~=69.0", "wheel~=0.48.0"]
+requires = ["setuptools~=84.2", "wheel~=0.48.0"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -19,39 +19,39 @@ classifiers = [
 keywords = ["traefik", "docker-compose", "ingress", "egress", "fastapi"]
 requires-python = ">=3.11"
 dependencies = [
-  "boto3",
-  "click",
-  "fastapi",
-  "instruktai-python-logger>=0.10",
-  "ipwhois",
-  "jinja2-cli",
-  "netifaces",
-  "python-dotenv",
-  "pyyaml",
-  "requests",
-  "ruamel.yaml",
-  "uvicorn[standard]",
+  "boto3>=1.44.13",
+  "click>=8.5.1",
+  "fastapi>=0.165.0",
+  "instruktai-python-logger>=0.10.4",
+  "ipwhois>=1.3.0",
+  "jinja2-cli>=1.0.1",
+  "netifaces>=0.11.0",
+  "python-dotenv>=1.2.4",
+  "pyyaml>=6.0.4",
+  "requests>=2.34.2",
+  "ruamel.yaml>=0.19.1",
+  "uvicorn[standard]>=0.50.2",
 ]
 
 [dependency-groups]
 dev = [
-  "black",
-  "mypy",
-  "pre-commit",
-  "pylint",
-  "pyproject-fmt",
-  "qdrant-client",
-  "types-netifaces",
-  "types-PyYAML",
+  "black>=26.10.1",
+  "mypy>=2.4.1",
+  "pre-commit>=4.7.0",
+  "pylint>=4.1.4",
+  "pyproject-fmt>=2.31.2",
+  "qdrant-client>=1.20.0",
+  "types-netifaces>=0.11.0.20260408",
+  "types-PyYAML>=6.0.12.20261122",
 ]
 
 [project.scripts]
 itsup = "itsup.cli:main"
 
 [project.urls]
-homepage = "https://github.com/morriz/itsUP"
-"Source Code" = "https://github.com/morriz/itsUP"
-"Bug Tracker" = "https://github.com/morriz/itsUP/issues"
+homepage = "https://github.com/InstruktAI/itsUP"
+"Source Code" = "https://github.com/InstruktAI/itsUP"
+"Bug Tracker" = "https://github.com/InstruktAI/itsUP/issues"
 
 [tool.setuptools.packages.find]
 include = ["itsup*", "lib*", "commands*", "api*", "bin*"]

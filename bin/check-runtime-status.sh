@@ -110,29 +110,34 @@ check_alert_command() {
     return
   fi
 
-  local result
-  if ! result="$(PYTHONPATH="${ITSUP_ROOT}" "${PYTHON}" - <<'PY'
-from lib.alerting import _resolve_command_template
-from lib.data import load_itsup_config
+  local result status detail
+  if ! result="$(ITSUP_ROOT="${ITSUP_ROOT}" PYTHONPATH="${REPO_ROOT}" "${PYTHON}" - <<'PY'
+from lib.alerting import check_alert_health
 
-template = _resolve_command_template(load_itsup_config())
-if template is None:
-    print("missing")
-else:
-    print(f"configured:{template[0]}")
+health = check_alert_health()
+detail = " ".join(health.detail.splitlines())
+print(f"{health.status.value}\t{detail}")
 PY
   )"; then
-    fail "alert.command configuration check failed: ${result//$'\n'/, }"
+    fail "alert.command health check failed: ${result//$'\n'/, }"
     return
   fi
 
-  if [ "${result}" = "missing" ]; then
-    warn "alert.command is not configured; failure alerts will be suppressed"
-  elif [[ "${result}" == configured:* ]]; then
-    ok "alert.command is configured (${result#configured:})"
-  else
-    fail "alert.command configuration check returned unexpected result: ${result//$'\n'/, }"
-  fi
+  IFS=$'\t' read -r status detail <<<"${result}"
+  case "${status}" in
+    unconfigured)
+      warn "${detail}"
+      ;;
+    ok)
+      ok "${detail}"
+      ;;
+    failed)
+      fail "${detail}"
+      ;;
+    *)
+      fail "alert.command health check returned unexpected result: ${result//$'\n'/, }"
+      ;;
+  esac
 }
 
 check_unit_drift() {

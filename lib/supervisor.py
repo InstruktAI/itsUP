@@ -94,8 +94,27 @@ def restart(unit: Unit) -> None:
     raise RuntimeError(f"Unsupported platform for daemon supervision: {system}")
 
 
+def _monitor_flags_path() -> Path:
+    return root() / ".itsup-monitor.env"
+
+
 def write_monitor_flags(flags: list[str]) -> Path:
     """Persist monitor startup flags for the systemd unit's EnvironmentFile."""
-    path = root() / ".itsup-monitor.env"
+    path = _monitor_flags_path()
     path.write_text(f"MONITOR_FLAGS={' '.join(flags)}\n")
     return path
+
+
+def ensure_monitor_flags(default: list[str]) -> list[str]:
+    """Return the persisted monitor flags, writing `default` only when none are persisted.
+
+    Keeps the mode the operator last chose with `itsup monitor start`.
+    """
+    path = _monitor_flags_path()
+    if not path.exists():
+        write_monitor_flags(default)
+        return default
+    for line in path.read_text().splitlines():
+        if line.startswith("MONITOR_FLAGS="):
+            return line.split("=", 1)[1].split()
+    return []

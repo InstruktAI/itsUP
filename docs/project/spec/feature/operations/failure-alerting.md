@@ -1,8 +1,15 @@
 ---
-description: Acceptance scenarios for itsUP's transport-agnostic ops failure alerting
-  — the supervisor failure hook that announces a failed unit exactly once through
-  an operator-configured command, the clean no-op when no command is configured, and
-  the deadman assertion that catches a nightly apply that never succeeded.
+description: Acceptance scenarios for itsUP's transport-agnostic ops failure alerting — the supervisor failure hook that announces a failed unit exactly once through an operator-configured command, the clean no-op when no command is configured, and the deadman assertion that catches a nightly apply that never succeeded.
+binding_reservations:
+  UC-OFA7: alert-on-failed-deployments
+  UC-OFA8: alert-on-failed-deployments
+  UC-OFA9: alert-on-failed-deployments
+  UC-OFA10: alert-on-failed-deployments
+  UC-OFA11: alert-on-failed-deployments
+  UC-OFA12: alert-command-secret-env-and-diagnostics
+  UC-OFA13: alert-command-secret-env-and-diagnostics
+  UC-OFA14: alert-on-failed-image-pulls
+  UC-OFA15: alert-on-failed-image-pulls
 ---
 
 # Failure Alerting — Spec
@@ -20,9 +27,15 @@ The failure hook cannot see the failure class where the unit never ran at all �
 masked unit, or a timer that never fired. A deadman assertion covers that class by
 asserting the age of the last successful nightly apply.
 
-Alerting is a Linux/systemd capability. The configuration surface and the alert
-command contract are specified in `project/itsup/spec/itsup-config`; the operations it
-covers are listed in `project/itsup/spec/runtime-operations`.
+Supervisor `OnFailure=` hooks and the apply deadman are Linux/systemd
+capabilities; background deployment failures triggered through the management
+API (reconciles and image updates), failed registry image pulls and failed
+zero-downtime rollouts surfaced through apply, host runtime status checks of
+the alert route, and explicit operator test alerts all use the same single
+instance-wide `alert.command`.
+Alerting failures never abort a deployment. The configuration surface and the
+alert command contract are specified in `project/itsup/spec/itsup-config`; the
+operations it covers are listed in `project/itsup/spec/runtime-operations`.
 
 ## Use cases
 
@@ -79,6 +92,90 @@ And a repeat assertion within the same stale period composes no further alert
 Given the recorded last successful nightly apply is within the expected window
 When the deadman assertion runs
 Then no alert is composed
+```
+
+### UC-OFA7: A failed API deployment alerts once naming what failed
+
+```gherkin
+Given an alert command is configured
+When a reconcile or image update started through the management API fails
+Then the configured command runs once
+And the alert body names what failed
+And a failure of the alert command does not abort or suppress deployment work
+```
+
+### UC-OFA8: A config change arriving during a failing reconcile still runs
+
+```gherkin
+Given a reconcile is in progress and will fail
+When another configuration change trigger arrives before that reconcile finishes
+Then the failed reconcile alerts once
+And a follow-up reconcile still runs for the newer configuration
+```
+
+### UC-OFA9: A failed zero-downtime rollout fails the apply after remaining services run
+
+```gherkin
+Given an apply updates multiple services and one zero-downtime rollout fails
+When the apply completes its pass
+Then every remaining service still gets its update attempt
+And the apply ends as failed naming the failed service
+```
+
+### UC-OFA10: Host runtime status fails when the alert route is broken
+
+```gherkin
+Given an alert command is configured
+When the configured command cannot run or the last alert attempt failed
+Then host runtime status reports a failure for alerting
+```
+
+### UC-OFA11: An operator sends one test alert to verify the alert route
+
+```gherkin
+Given a runnable alert command is configured
+When an operator sends a test alert
+Then the configured command runs once with a test alert body
+And a successful test alert clears a previously failed alert status
+```
+
+### UC-OFA12: An alert command receives referenced secrets through declared environment variables instead of process arguments
+
+```gherkin
+Given an operator configures an alert command with declared environment variables referencing infrastructure secrets
+When an alert is dispatched
+Then the command receives those declared environment variables with their resolved secret values
+And no resolved secret value appears in the command's process arguments
+And unreferenced infrastructure secrets are not injected into the command's environment
+```
+
+### UC-OFA13: A failed alert command surfaces bounded failure diagnostics without exposing resolved secrets
+
+```gherkin
+Given an alert command is configured with referenced infrastructure secrets
+When the alert command fails and emits error output containing a resolved secret value
+Then the composer records and surfaces a bounded failure diagnostic
+And no resolved secret value appears in logs, journal output, host runtime status, or the alert state record
+And the alert failure does not abort deployment work
+```
+
+### UC-OFA14: A failed registry image pull fails the apply after remaining services and targets run
+
+```gherkin
+Given an apply deploys a stack with a registry-backed service whose image pull fails alongside independent services
+When the apply completes its pass
+Then every independent service and remaining target still gets its update attempt
+And any pull-failed service with a usable local image still starts and updates while an unstartable service without one is withheld
+And the apply ends as failed naming the failing service, image, and redacted cause
+```
+
+### UC-OFA15: Locally built services keep deploying without failing image pulls
+
+```gherkin
+Given a project defines a locally built service or declares a pre-built local-only service with a non-pulling policy
+When an apply deploys that project
+Then its locally built image is not failed for having no remote registry image
+And the project deploys cleanly
 ```
 
 ## Canonical fields

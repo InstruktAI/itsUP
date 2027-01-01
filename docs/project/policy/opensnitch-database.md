@@ -22,7 +22,8 @@ description: 'The OpenSnitch SQLite database is a read-only forensic audit log: 
 ## Rationale
 
 The OpenSnitch DB is the durable forensic record of blocked connections. Its
-historical `0-deny-arpa-53` (reverse-DNS) blocks are the ground truth the monitor
+historical reverse-DNS deny blocks (rule `0-deny-arpa-53`, installed on the host
+as `0-deny-always-arpa-53`) are the ground truth the monitor
 cross-references to confirm threats and to validate the blacklist during cleanup
 (`monitor/opensnitch.py`, `bin/monitor.py:cleanup_blacklist`). Mutating or moving
 the file destroys evidence used for incident investigation and breaks the

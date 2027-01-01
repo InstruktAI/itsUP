@@ -50,20 +50,22 @@ invariant 6.
 ### UC-PROX1: A service with an ingress row joins proxynet; one without does not
 
 ```gherkin
-Given a project whose compose declares two services
+Given a project whose compose declares two services with no explicit networks
 And only the first service carries an ingress row with a domain
 When the upstream compose is generated
-Then the first service's networks include proxynet
+Then the first service's networks include default and proxynet
+And the second service's networks include default
 And the second service's networks do not include proxynet
 ```
 
 ### UC-ISO1: A service with neither ingress nor egress stays project-local only
 
 ```gherkin
-Given a project whose compose declares a service
+Given a project whose compose declares a service with no explicit networks
 And that service carries neither an ingress row nor an egress declaration
 When the upstream compose is generated
-Then the service's networks do not include proxynet
+Then the service's networks include default
+And the service's networks do not include proxynet
 And the service's networks include no per-edge egress network
 ```
 

@@ -13,6 +13,8 @@
 # Tunables (env):
 #   PG_SERVICE  compose service running the engine (default: postgres)
 #   PGUSER      superuser for dump/restore (default: postgres)
+#   PG_SKIP_ROWS  a table, or pattern as pg_dump takes it, dumped without its rows
+#                 (default: none), for what a project deletes and no backup may keep
 # pg_dumpall/pg_dump run as the postgres OS user inside the container (peer auth),
 # so no password is required.
 set -eu
@@ -21,6 +23,7 @@ cmd="${1:-}"
 dir="${2:-}"
 service="${PG_SERVICE:-postgres}"
 user="${PGUSER:-postgres}"
+skip_rows="${PG_SKIP_ROWS:-}"
 
 [ -z "$cmd" ] && echo "postgres adapter: no command given (dump|restore)" >&2 && exit 2
 [ -z "$dir" ] && echo "postgres adapter: no project upstream dir given" >&2 && exit 2
@@ -45,7 +48,7 @@ do_dump() {
   for db in $(list_databases); do
     [ -z "$db" ] && continue
     echo "postgres adapter: dumping database '$db'"
-    dc pg_dump -U "$user" -Fc "$db" >"$out/$db.dump"
+    dc pg_dump -U "$user" -Fc ${skip_rows:+--exclude-table-data="$skip_rows"} "$db" >"$out/$db.dump"
   done
   echo "postgres adapter: dump written to $out"
 }

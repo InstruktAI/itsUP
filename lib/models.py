@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 ACME_CHALLENGE_PATH_PREFIX = "/.well-known/acme-challenge/"
 EMPTY_ALLOW_SOURCE_IPS_MESSAGE = "allow_source_ips must not be empty when configured"
 INVALID_ALLOW_SOURCE_IP_MESSAGE = "allow_source_ips entry must be a valid IP or CIDR: {entry}"
+UNSUPPORTED_ALLOW_SOURCE_IPS_ROUTER_MESSAGE = "allow_source_ips is not supported for router '{router}'"
 
 
 class Env(BaseModel):
@@ -65,6 +66,9 @@ class Router(str, Enum):
     http = "http"
     tcp = "tcp"
     udp = "udp"
+
+
+ALLOW_SOURCE_IPS_SUPPORTED_ROUTERS = frozenset({Router.http, Router.tcp})
 
 
 class TLS(BaseModel):
@@ -133,6 +137,8 @@ class Ingress(BaseModel):
     def check_allow_source_ips(self) -> Self:
         if self.allow_source_ips is None:
             return self
+        if self.router not in ALLOW_SOURCE_IPS_SUPPORTED_ROUTERS:
+            raise ValueError(UNSUPPORTED_ALLOW_SOURCE_IPS_ROUTER_MESSAGE.format(router=self.router.value))
         if not self.allow_source_ips:
             raise ValueError(EMPTY_ALLOW_SOURCE_IPS_MESSAGE)
         for entry in self.allow_source_ips or []:

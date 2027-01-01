@@ -20,9 +20,11 @@ in `project/itsup/spec/secrets-management`.
   monitor**. The two container stacks come up through `docker compose`; the API
   and the monitor are **daemon units the host supervisor owns**, so `run` starts
   them through it rather than spawning processes of its own. The monitor starts
-  in **report-only mode** — `run` writes that mode into the supervisor-read flags
-  file before starting the unit — and full blocking protection requires a
-  separate `itsup monitor start`. Before starting anything, `run` regenerates
+  in the mode the supervisor-read flags file holds, which `itsup monitor start`
+  writes; `run` writes the **blocking** default only when that file is absent,
+  so a reboot keeps the operator's mode. An installation upgraded from a version
+  whose `run` forced report-only keeps that file's `--report-only` until
+  `itsup monitor start` switches it to blocking. Before starting anything, `run` regenerates
   proxy artifacts (`write_proxy_artifacts()`) and aborts if that fails. At boot
   it intentionally does **not** pull images (the host's own DNS may not be up
   yet). On any stack failure `run` exits with that stack's subprocess
@@ -76,9 +78,8 @@ in `project/itsup/spec/secrets-management`.
     self-restart. A bare `itsup run` does **not** apply it: `run`'s API step is
     a start verb, which no-ops on an active unit.
   - **Linux monitor** — `itsup monitor start`, `sudo systemctl restart
-    itsup-monitor`, or any `itsup run`, whose monitor step rewrites
-    `MONITOR_FLAGS` and restarts the unit (and therefore also resets the mode to
-    report-only).
+    itsup-monitor`, or any `itsup run`, whose monitor step restarts the unit in
+    the mode `MONITOR_FLAGS` already holds.
   - **macOS API** — `itsup down` then `itsup run`, the only sequence that
     unloads and re-registers the job.
 
@@ -103,15 +104,24 @@ in `project/itsup/spec/secrets-management`.
   is invalid. (`commands/apply.py:45`)
 - `itsup apply` (no argument) deploys **sequentially in topological order**
   (`list_projects_topo()`), prefixed by `dns` then `proxy` — it is **not**
-  parallel. It collects failures and exits 1 if any target failed, after
-  attempting all of them. (`commands/apply.py:90`)
-- Change detection compares the **live** `docker compose config --hash <service>`
-  against the running container's `com.docker.compose.config-hash` label — there
-  is **no stored hash file**. Per stateless service, rollout is skipped when the
-  hash matches, when the service was not running before (first-time deploy gets a
-  plain `up -d`, no rollout), or when it is not the `--service` filter target. A
-  failed individual rollout is logged and does not fail the deployment.
-  (`lib/deploy.py:62`, `lib/deploy.py:257`)
+  parallel. It collects failures, attempts every target, repeats each failed
+  target's failure summary at the end of stderr so downstream failure alerting
+  retains the failing service, image, and redacted cause even after noisy
+  subsequent targets, and exits 1 if any target failed. (`commands/apply.py`)
+- Image pulls follow `project/itsup/design/deployment-orchestration`: locally
+  built and declared local-only services skip remote pulls, while a failed
+  registry-backed pull fails that target naming the service, unexpanded image,
+  and redacted cause after remaining services and targets have had their turn.
+- Change detection compares each running container with the **live** definition
+  and the local image; there is **no stored hash file**
+  (`project/itsup/design/deployment-orchestration`, invariant 4). A stateless
+  service is left alone when neither changed. When the service was not running
+  before, or only one container of it can exist, `up -d` starts or updates it and
+  there is no rollout. A service filter covers the named service and what it
+  depends on. A failed individual rollout is logged and recorded while remaining
+  services that do not depend on it still get their turn; after the loop finishes,
+  any pull or rollout failure raises so the target deploy fails naming the failed
+  service(s) and `itsup apply` exits 1 after attempting all remaining targets.
 
 
 ### Host-identity gate (runtime-mutating commands are host-only)
@@ -207,3 +217,4 @@ The CLI emits only these — there is no 2/3/130 contract.
 - [project/itsup/design/itsup-cli](../design/itsup-cli.md)
 - [project/itsup/spec/secrets-management](secrets-management.md)
 - [project/itsup/design/deployment-orchestration](../design/deployment-orchestration.md)
+- [project/itsup/adr/0010-monitor-blocks-by-default-across-restarts](../adr/0010-monitor-blocks-by-default-across-restarts.md)

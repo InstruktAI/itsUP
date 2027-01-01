@@ -110,7 +110,7 @@ def cleanup() -> None:
     step("Running cleanup mode...")
 
     try:
-        subprocess.run(["sudo", "python3", str(root() / "bin" / "monitor.py"), "--cleanup"], check=True)
+        subprocess.run(["sudo", sys.executable, str(root() / "bin" / "monitor.py"), "--cleanup"], check=True)
     except subprocess.CalledProcessError as e:
         fail("Failed to run cleanup")
         sys.exit(e.returncode)
@@ -130,7 +130,7 @@ def clear_iptables() -> None:
     step("Clearing iptables rules created by monitor...")
 
     try:
-        subprocess.run(["sudo", "python3", str(root() / "bin" / "monitor.py"), "--clear-iptables"], check=True)
+        subprocess.run(["sudo", sys.executable, str(root() / "bin" / "monitor.py"), "--clear-iptables"], check=True)
     except subprocess.CalledProcessError as e:
         fail("Failed to clear iptables rules")
         sys.exit(e.returncode)
@@ -150,7 +150,7 @@ def report() -> None:
     step("Generating threat intelligence report...")
 
     try:
-        subprocess.run(["python3", str(root() / "bin" / "analyze_threats.py")], check=True)
+        subprocess.run([sys.executable, str(root() / "bin" / "analyze_threats.py")], check=True)
     except subprocess.CalledProcessError as e:
         fail("Failed to generate report")
         sys.exit(e.returncode)

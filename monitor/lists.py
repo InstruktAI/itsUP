@@ -17,7 +17,13 @@ logger = get_logger(f"itsup.{__name__}")
 class IPList:
     """Manages a single IP list (one file, one in-memory set)."""
 
-    def __init__(self, filepath: str, file_lock: threading.Lock, header_comment: str = "# IP list - one IP per line"):
+    def __init__(
+        self,
+        filepath: str,
+        file_lock: threading.Lock,
+        header_comment: str = "# IP list - one IP per line",
+        create_missing: bool = True,
+    ):
         """
         Initialize IP list manager.
 
@@ -25,10 +31,12 @@ class IPList:
             filepath: Path to the list file
             file_lock: Lock for file write operations
             header_comment: Comment to write at the top of new files
+            create_missing: Create the file when absent; False for a list this process only reads
         """
         self.filepath = filepath
         self.file_lock = file_lock
         self.header_comment = header_comment
+        self.create_missing = create_missing
         self.ips: set[str] = set()
         self.mtime: float = 0
         self.lock = threading.Lock()
@@ -57,6 +65,9 @@ class IPList:
                 logger.info(f"📋 Loaded {len(new_ips)} IPs from {self._get_list_name()}")
 
         except FileNotFoundError:
+            if not self.create_missing:
+                logger.warning(f"⚠️ {self._get_list_name()} file missing: {self.filepath}")
+                return
             # Create empty file
             try:
                 with open(self.filepath, "w") as f:
@@ -208,6 +219,8 @@ class IPList:
         """Get human-readable name for this list based on filepath."""
         if "blacklist" in self.filepath.lower():
             return "blacklist"
+        elif "known-good" in self.filepath.lower():
+            return "known-good list"
         elif "whitelist" in self.filepath.lower():
             return "whitelist"
         else:

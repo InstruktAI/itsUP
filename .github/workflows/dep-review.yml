@@ -1,0 +1,33 @@
+name: Dependency PR review
+
+# Composes InstruktAI/workflows dep-pr-review.yml at released @v1
+# (project/itsup/policy/shared-workflows, sdlc/policy/ci-pipeline-conventions).
+# Runs on pull requests opened by renovate[bot] targeting main. Skips PRs that
+# change only the container image declarations (dns/docker-compose.yml and
+# tpl/docker-compose.yml.j2), because dep-pr-review checks GitHub Actions and
+# PyPI/Cargo/npm lockfiles and fails closed when none changed; those PRs carry
+# needs-agent for integrator assessment.
+
+on:
+  pull_request:
+    branches:
+      - main
+    paths-ignore:
+      - 'dns/docker-compose.yml'
+      - 'tpl/docker-compose.yml.j2'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dep-review-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dep-review:
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: InstruktAI/workflows/.github/workflows/dep-pr-review.yml@v1
+    secrets:
+      claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

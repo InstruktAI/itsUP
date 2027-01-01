@@ -204,14 +204,16 @@ operates on its own repo. Runtime callers invoke the absolute
 <!-- planned-change:pregenerate-shell-completions -->
 `git reset --hard origin/main` → `uv sync --no-dev` (re-mints the console-script on
 entry-point changes, installs runtime deps from `uv.lock`, prunes to the lock) →
-deploy stacks → `itsup apply` → restart API. Every runtime `itsup` call is the
-absolute `<repo>/.venv/bin/itsup` console-script.
+`itsup apply` (deploys DNS, proxy, and all upstream projects sequentially) →
+restart API. Every runtime `itsup` call is the absolute `<repo>/.venv/bin/itsup`
+console-script.
 <!-- change:pregenerate-shell-completions -->
 `git reset --hard origin/main` → `uv sync --no-dev` (re-mints the console-script on
 entry-point changes, installs runtime deps from `uv.lock`, prunes to the lock) →
 `bin/generate-completions.sh` (refreshes `.venv/share/itsup/completions/itsup.{bash,zsh}`) →
-deploy stacks → `itsup apply` → restart API. Every runtime `itsup` call is the
-absolute `<repo>/.venv/bin/itsup` console-script.
+`itsup apply` (deploys DNS, proxy, and all upstream projects sequentially) →
+restart API. Every runtime `itsup` call is the absolute `<repo>/.venv/bin/itsup`
+console-script.
 <!-- /planned-change:pregenerate-shell-completions -->
 
 ## Failure modes

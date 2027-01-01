@@ -7,6 +7,7 @@ Provides transparent encryption of secrets/*.txt files using SOPS.
 """
 
 import hashlib
+import shutil
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -27,12 +28,12 @@ class SecretsEncryptResult:
 
 
 def is_sops_available() -> bool:
-    """Check if SOPS is installed and available."""
-    try:
-        subprocess.run(["sops", "--version"], capture_output=True, check=True, timeout=5)
-        return True
-    except (subprocess.CalledProcessError, FileNotFoundError, subprocess.TimeoutExpired):
-        return False
+    """Check if SOPS is installed.
+
+    Looks the program up instead of running it: `sops --version` asks the
+    network for the newest release, so it can stall while decrypting works.
+    """
+    return shutil.which("sops") is not None
 
 
 def _compute_file_hash(file_path: Path) -> str:
@@ -275,7 +276,7 @@ def load_env_file(file_path: Path) -> Dict[str, str]:
     return env_vars
 
 
-def load_encrypted_env(encrypted_path: Path) -> Dict[str, str]:
+def load_encrypted_env(encrypted_path: Path) -> Optional[Dict[str, str]]:
     """
     Load environment variables from an encrypted file.
 
@@ -285,11 +286,12 @@ def load_encrypted_env(encrypted_path: Path) -> Dict[str, str]:
         encrypted_path: Path to encrypted env file
 
     Returns:
-        Dictionary of environment variables
+        Dictionary of environment variables, empty when the file holds none,
+        or None if the file could not be decrypted
     """
     content = decrypt_to_memory(encrypted_path)
-    if not content:
-        return {}
+    if content is None:
+        return None
 
     env_vars = {}
     for line in content.splitlines():

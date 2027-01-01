@@ -23,7 +23,7 @@ def _stop_project(project: str) -> tuple[str, bool, str]:
     if not compose_file.exists():
         return (project, True, "No docker-compose.yml")
 
-    env = get_env_with_secrets(project)
+    env = get_env_with_secrets(project, allow_unreadable=True)
     try:
         subprocess.run(
             ["docker", "compose", "-f", str(compose_file), "down"], env=env, check=True, capture_output=True, text=True
@@ -97,7 +97,7 @@ def down(clean: bool) -> None:
 
     # Step 4: Stop proxy stack
     step("  🔀 Stopping proxy stack...")
-    env = get_env_with_secrets()
+    env = get_env_with_secrets(allow_unreadable=True)
     try:
         subprocess.run(
             ["docker", "compose", "-f", str(root() / "proxy" / "docker-compose.yml"), "down"], env=env, check=True
@@ -129,7 +129,7 @@ def down(clean: bool) -> None:
             if not compose_file.exists():
                 return (project, True)
 
-            env = get_env_with_secrets(project)
+            env = get_env_with_secrets(project, allow_unreadable=True)
             try:
                 subprocess.run(
                     ["docker", "compose", "-f", str(compose_file), "rm", "-f"], env=env, check=True, capture_output=True
@@ -140,7 +140,7 @@ def down(clean: bool) -> None:
 
         def _cleanup_stack(stack: str) -> tuple[str, bool]:
             """Clean up infrastructure stack. Returns (stack, success)"""
-            env = get_env_with_secrets()
+            env = get_env_with_secrets(allow_unreadable=True)
             try:
                 subprocess.run(
                     ["docker", "compose", "-f", str(root() / stack / "docker-compose.yml"), "rm", "-f"],

@@ -118,6 +118,11 @@ sed -i '/1.2.3.4/d' data/blacklist/blacklist-outbound-ips.txt
 # Monitor auto-reloads files every 5 seconds
 ```
 
+IPs every installation trusts (public DNS resolvers) ship in
+`data/whitelist/known-good-ips.txt`, which git tracks and updates replace. To
+add one for every installation, edit it in the repository; local entries go in
+`whitelist-outbound-ips.txt`.
+
 ### Clear iptables Rules
 
 ```bash
@@ -144,17 +149,23 @@ See `monitor/constants.py` for configuration values:
 
 ### Monitored Networks
 
-The monitor tracks outbound connections from **all Docker networks** in the `172.0.0.0/8` CIDR range:
+The monitor tracks outbound connections from **all Docker networks**, whatever
+address pool the Docker daemon assigned them. `DOCKER-USER` jumps to the
+monitor's own `ITSUP-EGRESS` chain for traffic entering from the default bridge
+(`docker0`) and every user-defined network (`br-*`):
 
-- **Project Networks**: `172.18.x.x`, `172.25.x.x`, etc. (per-project isolation)
-- **Proxynet**: `172.30.0.0/16` (shared ingress network for Traefik)
+- **Project Networks**: per-project isolation networks
+- **Proxynet**: the shared ingress network for Traefik
+
+`ITSUP-EGRESS` logs each NEW outbound TCP connection first and, in blocking mode,
+drops traffic to blacklisted IPs after that, so blocked attempts are logged too.
 
 ### Routing Behavior
 
 Containers use their **primary/first network** for outbound connections:
 
-- Containers with project network → use project IP (e.g., `172.25.0.3`)
-- Containers with ONLY proxynet → use proxynet IP (e.g., `172.30.0.27`)
+- Containers with project network → use their project-network IP
+- Containers with ONLY proxynet → use their proxynet IP
 
 The monitor maps **all IPs** for each container to ensure correct name resolution regardless of which IP appears in logs.
 
@@ -242,8 +253,9 @@ Emojis:
 ### iptables Rules Persistence
 
 - DROP rules remain active after monitor stops
-- Must manually clear with `make monitor-clear-iptables`
-- Prevents accidental exposure when monitor restarts
+- A start in blocking mode re-applies the whole blacklist (rules do not survive a reboot)
+- A start in report-only mode lifts the DROP rules
+- Clear everything manually with `make monitor-clear-iptables`
 
 ### Whitelist Priority
 

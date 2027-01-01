@@ -15,7 +15,7 @@ A project lives in `projects/{project}/` and is described by two files:
   injects networks/labels/DNS at generation time. The
   author writes only the service definitions: ingress, Traefik labels, networks,
   and DNS are declared in `itsup-project.yml` and injected downstream, never
-  hand-written here. Two authoring constraints the raw-mapping load does **not**
+  hand-written here. Three authoring constraints the raw-mapping load does **not**
   enforce but the platform depends on:
   - **Persist with bind mounts, never named volumes.** The nightly backup tars
     only bind-mounted state under `upstream/`
@@ -25,6 +25,10 @@ A project lives in `projects/{project}/` and is described by two files:
     (`scale-up → health-check → kill-old`,
     `project/itsup/design/deployment-orchestration`) and `depends_on: service_healthy`
     gating relies on it.
+  - **Declare pre-built local-only images with `pull_policy: never`.** An
+    `image:`-only service without a local-only pull policy is treated as
+    registry-backed during `itsup apply`; full pull-classification rules live
+    in `project/itsup/design/deployment-orchestration`.
 - **`itsup-project.yml`** (legacy name `ingress.yml`, deprecated — see
   `project/itsup/design/network-segmentation`) — the itsUP routing + segmentation
   contract, parsed into the `TraefikConfig` model (`lib/data.py:199`).
@@ -76,7 +80,7 @@ Enums: `Protocol` = `tcp|udp`; `ProxyProtocol` = `v1|v2`; `Router` = `http|tcp|u
 
 | Field | Type | Default | Meaning |
 |-------|------|---------|---------|
-| `allow_source_ips` | str[] \| null | `null` | Source IPs/CIDRs permitted to reach this route's Traefik router — the proxy-side origin gate. When set, generation emits a per-route `ipAllowList` middleware (`sourceRange`) attached to this route only (`project/itsup/design/artifact-generation`, `project/itsup/spec/feature/deployment/route-scoped-ip-allowlist`). Must be non-empty when set; each entry must parse as an IP address or CIDR network. |
+| `allow_source_ips` | str[] \| null | `null` | Source IPs/CIDRs permitted to reach this route's Traefik router — the proxy-side origin gate. Supported on `http` (container Docker-label and dynamic-file routers) and `tcp` (dynamic-file routers) routes; rejected on `udp` routes (`project/itsup/design/artifact-generation`, `project/itsup/spec/feature/deployment/route-scoped-ip-allowlist`). When set, generation emits a per-route `ipAllowList` middleware (`sourceRange`) attached to this route only. Must be non-empty when set; each entry must parse as an IP address or CIDR network. |
 
 ### Validation rules
 
@@ -93,9 +97,12 @@ Enums: `Protocol` = `tcp|udp`; `ProxyProtocol` = `v1|v2`; `Router` = `http|tcp|u
 - **Model validators** (`lib/models.py`) — `passthrough` on port 80 is allowed
   only for `/.well-known/acme-challenge/`; `ipv4_address` must parse as IPv4.
 - **Source-IP allowlist** — when an ingress row sets `allow_source_ips`, the
-  list must be non-empty and each entry must parse as an IP address or CIDR
-  network (`ipaddress.ip_network`, `lib/models.py`); an empty list (which would
-  emit no gate and leave the route open) or a malformed entry fails validation.
+  route's `router` must be `http` or `tcp` (`udp` fails validation because
+  Traefik UDP routers do not support middlewares), the list must be non-empty,
+  and each entry must parse as an IP address or CIDR network
+  (`ipaddress.ip_network`, `lib/models.py`); an unsupported router, an empty
+  list (which would emit no gate and leave the route open), or a malformed
+  entry fails validation.
 - **Compose schema** — a container project's `docker-compose.yml` (decided by
   file presence, the project-type discriminator) must pass Docker Compose's own
   schema/semantic validation (`docker compose config --no-interpolate`,
