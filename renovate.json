@@ -39,6 +39,16 @@
       "rangeStrategy": "update-lockfile"
     },
     {
+      "description": "Avoid generating a digest pin for the floating workflow tag. Renovate checks its age before filtering disabled update types.",
+      "matchManagers": [
+        "github-actions"
+      ],
+      "matchPackageNames": [
+        "InstruktAI/workflows"
+      ],
+      "pinDigests": false
+    },
+    {
       "description": "Consume InstruktAI/workflows at its floating major tag (@v1/#v1) per ci-pipeline-conventions; only major releases warrant an update.",
       "matchManagers": [
         "github-actions",
