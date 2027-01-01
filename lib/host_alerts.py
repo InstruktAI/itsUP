@@ -22,7 +22,6 @@ MEMORY_CLEAR_PERCENT = 20
 SWAP_MIB_PER_SECOND = 1
 SWAP_INTERVALS = 2
 MIN_INTERVAL_SECONDS = 20
-MAX_INTERVAL_SECONDS = 75
 WDIOF_CARDRESET = 0x0020
 
 
@@ -101,19 +100,24 @@ def _previous_watchdog_shutdown() -> bool:
             timeout=3,
             check=False,
         )
-    except (OSError, subprocess.TimeoutExpired):
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        logger.warning("Cannot read previous watchdog journal: %s", exc)
         return False
-    return result.returncode == 0 and bool(result.stdout.strip())
+    if result.returncode != 0:
+        logger.warning("Previous watchdog decision unavailable: journalctl exited %d", result.returncode)
+        return False
+    return bool(result.stdout.strip())
 
 
 def _boot_notice() -> str:
     boot_time = time.time() - time.monotonic()
     started = datetime.fromtimestamp(boot_time, timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
-    prefix = f"Boot at {started}. "
+    prefix = f"Estimated boot time: {started}. "
     for status in Path("/sys/class/watchdog").glob("watchdog[0-9]*/bootstatus"):
         try:
             flags = int(status.read_text(encoding="ascii").strip(), 0)
-        except (OSError, ValueError):
+        except (OSError, ValueError) as exc:
+            logger.warning("Cannot read %s boot status: %s", status.parent.name, exc)
             continue
         if flags >= 0 and flags & WDIOF_CARDRESET:
             return prefix + f"Hardware watchdog reset confirmed by {status.parent.name} boot status."
@@ -125,35 +129,51 @@ def _boot_notice() -> str:
     for name in ("power_reset", "reset_event"):
         try:
             event = (Path("/proc/device-tree/chosen/power") / name).read_bytes()
-        except OSError:
+        except FileNotFoundError:
+            continue
+        except OSError as exc:
+            logger.warning("Cannot read PMIC %s: %s", name, exc)
             continue
         if len(event) == 4:
             return prefix + f"{message} PMIC reset event: 0x{event.hex()}."
+        logger.warning("Unexpected PMIC %s length: %d bytes", name, len(event))
     return prefix + message
 
 
-def _swap_rates(sample: Sample, state: State) -> tuple[float, float]:
+def _advance_swap(sample: Sample, state: State) -> str | None:
+    """Compare cumulative counters even when the host delays the timer."""
     elapsed = sample.timestamp - state.timestamp
-    if not state.timestamp or not MIN_INTERVAL_SECONDS <= elapsed <= MAX_INTERVAL_SECONDS:
-        return 0, 0
+    if state.timestamp and 0 <= elapsed < MIN_INTERVAL_SECONDS:
+        return None  # Keep the baseline across closely spaced manual invocations.
+    pages_in = sample.pages_in - state.pages_in
+    pages_out = sample.pages_out - state.pages_out
+    baseline = state.timestamp
+    state.timestamp = sample.timestamp
+    state.pages_in = sample.pages_in
+    state.pages_out = sample.pages_out
+    if not baseline or elapsed <= 0 or min(pages_in, pages_out) < 0:
+        state.hot_intervals = 0
+        return None  # Counter discontinuity gives no evidence of recovery.
+
     scale = os.sysconf("SC_PAGE_SIZE") / (1024 * 1024 * elapsed)
-    return (sample.pages_in - state.pages_in) * scale, (sample.pages_out - state.pages_out) * scale
+    incoming, outgoing = pages_in * scale, pages_out * scale
+    if min(incoming, outgoing) < SWAP_MIB_PER_SECOND:
+        state.hot_intervals = 0
+        state.clear(Notice.SWAP)
+        return None
+
+    state.hot_intervals += 1
+    if Notice.SWAP not in state.sent and state.hot_intervals >= SWAP_INTERVALS:
+        return f"Sustained swap churn: {incoming:.1f} MiB/s in, {outgoing:.1f} MiB/s out."
+    return None
 
 
 def _advance(sample: Sample, state: State) -> dict[Notice, str]:
     """Advance the sampling window. Only successful dispatch latches warnings."""
-    incoming, outgoing = _swap_rates(sample, state)
-    hot = min(incoming, outgoing) >= SWAP_MIB_PER_SECOND
-    state.hot_intervals = state.hot_intervals + 1 if hot else 0
-    state.timestamp = sample.timestamp
-    state.pages_in = sample.pages_in
-    state.pages_out = sample.pages_out
     if sample.disk_percent <= DISK_CLEAR_PERCENT:
         state.clear(Notice.DISK)
     if sample.available_percent >= MEMORY_CLEAR_PERCENT:
         state.clear(Notice.MEMORY)
-    if not hot:
-        state.clear(Notice.SWAP)
 
     messages = {}
     if Notice.BOOT not in state.sent:
@@ -164,8 +184,9 @@ def _advance(sample: Sample, state: State) -> dict[Notice, str]:
         messages[Notice.MEMORY] = (
             f"Low memory: {sample.available_kib // 1024} MiB ({sample.available_percent:.1f}%) available."
         )
-    if Notice.SWAP not in state.sent and state.hot_intervals >= SWAP_INTERVALS:
-        messages[Notice.SWAP] = f"Sustained swap churn: {incoming:.1f} MiB/s in, {outgoing:.1f} MiB/s out."
+    swap = _advance_swap(sample, state)
+    if swap:
+        messages[Notice.SWAP] = swap
     return messages
 
 
@@ -186,6 +207,7 @@ def main() -> None:
             logger.info(outcome.detail)
         else:
             logger.warning(outcome.detail)
+        print(outcome.detail, flush=True)
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(asdict(state)), encoding="utf-8")
     temporary.replace(path)

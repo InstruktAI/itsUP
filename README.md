@@ -347,6 +347,7 @@ make clean             # Remove generated artifacts
 
 **Background automation**
 
+- `itsup-host-alerts.timer` sends Linux disk, memory, sustained swap and boot notices through `alert.command` independently of Docker. See [host warnings and reset evidence](docs/project/spec/runtime-operations.md#host-warnings-and-reset-evidence) for installation and diagnosis.
 - `itsup-bringup.service` (enabled): runs `itsup run && itsup apply` at boot; `itsup down --clean` on shutdown.
 - `itsup-apply.timer` (enabled): runs `itsup apply` nightly at 03:00 (systemd timer).
 - `itsup-backup.timer` (enabled): runs `bin/backup.py` nightly at 05:00 (systemd timer).

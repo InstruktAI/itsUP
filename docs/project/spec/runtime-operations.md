@@ -1,5 +1,5 @@
 ---
-description: 'Canonical truth for itsUP scheduled/triggered runtime operations — bringup, nightly apply, nightly backup, the 5-minute pi-healthcheck, and the container security monitor — with each one''s real trigger, frequency, responsibility, user-visible failure symptom, self-recovery, first operator checks, and safe recovery action for fast failure diagnosis.'
+description: 'Runtime operations including host alerts, recovery checks, bringup, scheduled jobs and daemons, with symptoms, first checks and recovery actions.'
 ---
 
 # Runtime Operations — Spec
@@ -8,11 +8,11 @@ description: 'Canonical truth for itsUP scheduled/triggered runtime operations �
 
 itsUP runs a small set of unattended runtime operations on the **container host**
 (the machine whose IP equals `SSH_HOST`): one boot-time bringup, two nightly
-timers (apply, backup), a 5-minute health watchdog, and two long-running daemons
+timers (apply, backup), a recovery health check, an independent host alert timer and two long-running daemons
 — the API server and the container security monitor. Each is installed by
 `bin/install-bringup.sh` — run via `make install-runtime`, separately from the
 dependency-only `make install` — as a systemd unit/timer (Linux) or launchd job
-(macOS). The monitor is Linux-only. `make status` is the read-only host runtime
+(macOS). The monitor, recovery health check and host alert timer are Linux-only. `make status` is the read-only host runtime
 health check for the same installed surface: host identity, configuration,
 alert-command configuration, supervisor drift, systemd/launchd state, Docker
 health, boot entrypoint enablement, DNS bind/resolution, runtime and persistent
@@ -87,7 +87,9 @@ host unit reports either.
 
 ### Host warnings and reset evidence
 
-The Linux host alert timer runs independently of Docker and the recovery
+The Linux `itsup-host-alerts.timer` schedules a sample after boot and after
+each run finishes. Its unit template defines the cadence.
+The sampler runs independently of Docker and the recovery
 health check. A successful health check can coexist with a warning. A warning
 never changes the recovery strike count. Existing installations pick up the
 timer through the host's runtime installation step. Template delivery alone
@@ -100,6 +102,8 @@ margins. Simultaneous warnings share a delivery. A successful delivery silences
 each condition until recovery. Failed deliveries remain eligible on the next
 sample while the condition persists. State lives in the service's volatile
 runtime directory so that a full root filesystem need not prevent delivery.
+Delayed samples use the elapsed time between cumulative swap readings.
+An unusable reading alone cannot rearm a delivered swap warning.
 
 The first successful report per boot includes the boot cause, including
 when the timer first starts on an already running host. Only a watchdog
@@ -109,6 +113,18 @@ previous boot's journal establishes intent only. When neither source can
 identify the cause, the boot notice explicitly leaves it unknown. The
 [Pi power controller reset record](https://github.com/raspberrypi/documentation/blob/master/documentation/asciidoc/computers/raspberry-pi/power-supplies.adoc)
 is supporting evidence when present. Its interpretation depends on the board.
+Drivers that leave boot status unset can only support an unconfirmed report.
+The boot time is an estimate based on the host clock at sampling.
+
+If warnings or boot notices are missing, check `make status`,
+`systemctl status itsup-host-alerts.timer` and
+`journalctl -u itsup-host-alerts.service -b` on the container host.
+The journal shows runs and delivery outcomes. The `host-alerts` diagnostic
+source records evidence-read failures (see `project/itsup/design/logging`).
+For missing or drifted units, use `make install-runtime` on the host.
+For an intact but disabled timer, use `sudo systemctl enable --now itsup-host-alerts.timer`.
+For a failed delivery, repair the configured alert route and check the next
+sample. The timer retries without restarting the stack.
 
 ## Known caveats
 
