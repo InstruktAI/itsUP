@@ -176,6 +176,16 @@ def check_deadman() -> AlertOutcome:
     )
 
 
+def send_host_alert(messages: list[str]) -> AlertOutcome:
+    """Deliver one sample's new warnings without implying that a unit failed."""
+    return _resolve_and_dispatch(
+        load_itsup_config(),
+        unit_identity="itsup-host-alerts",
+        body_factory=lambda: "itsUP host report\n" + "\n".join(messages),
+        suppressed_detail="alert.command not configured; suppressing host report",
+    )
+
+
 def send_drift_alert(units: list[str]) -> AlertOutcome:
     """Compose and dispatch an alert for units drifted from their delivered templates."""
     return _resolve_and_dispatch(

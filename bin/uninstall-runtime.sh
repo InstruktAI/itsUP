@@ -61,6 +61,7 @@ disable_systemd_units() {
   # ExecStop=`itsup down`; the explicit `itsup down --clean` below then guarantees
   # full removal. Order: kill the auto-restart/reboot sources before the stack.
   local timers=(
+    "itsup-host-alerts.timer"
     "pi-healthcheck.timer"
     "itsup-apply.timer"
     "itsup-backup.timer"
@@ -76,6 +77,7 @@ disable_systemd_units() {
   # any in-flight apply/backup/healthcheck run so it cannot keep mutating the
   # stack (or reboot the host) while teardown proceeds.
   local services=(
+    "itsup-host-alerts.service"
     "itsup-apply.service"
     "itsup-backup.service"
     "pi-healthcheck.service"
@@ -100,6 +102,7 @@ assert_systemd_inactive() {
     "itsup-apply.service" "itsup-apply.timer"
     "itsup-backup.service" "itsup-backup.timer"
     "pi-healthcheck.service" "pi-healthcheck.timer"
+    "itsup-host-alerts.service" "itsup-host-alerts.timer"
     "itsup-api.service"
     "itsup-monitor.service"
   )
@@ -427,6 +430,7 @@ remove_systemd_units() {
     "itsup-apply.service" "itsup-apply.timer"
     "itsup-backup.service" "itsup-backup.timer"
     "pi-healthcheck.service" "pi-healthcheck.timer"
+    "itsup-host-alerts.service" "itsup-host-alerts.timer"
     "itsup-api.service"
     "itsup-monitor.service"
     "itsup-alert@.service"

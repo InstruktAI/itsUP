@@ -1,0 +1,16 @@
+[Unit]
+Description=Report host resource pressure and watchdog reset evidence
+After=network-online.target
+OnFailure=itsup-alert@%n.service
+
+[Service]
+Type=oneshot
+User={{USER}}
+Group={{GROUP}}
+WorkingDirectory={{ROOT}}
+Environment=HOME={{HOME}}
+Environment=ITSUP_ROOT={{ROOT}}
+RuntimeDirectory=itsup-host-alerts
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=60s
+ExecStart={{ROOT}}/.venv/bin/python -m lib.host_alerts

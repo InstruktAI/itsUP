@@ -85,6 +85,31 @@ on the task's record (`instrukt todo show <task>`): a missed round is caught up
 once, and a failed round holds the task with its reason until it is resolved. No
 host unit reports either.
 
+### Host warnings and reset evidence
+
+The Linux host alert timer runs independently of Docker and the recovery
+health check. A successful health check can coexist with a warning. A warning
+never changes the recovery strike count. Existing installations pick up the
+timer through the host's runtime installation step. Template delivery alone
+leaves the installed units unchanged. Runtime status checks the timer.
+
+The operator receives root disk and available-memory warnings and sustained
+bidirectional swap traffic alerts through the configured failure transport.
+`lib/host_alerts.py` owns the thresholds, sampling continuity and recovery
+margins. Simultaneous warnings share a delivery. A successful delivery silences
+each condition until recovery. Failed deliveries remain eligible on the next
+sample while the condition persists. State lives in the service's volatile
+runtime directory so that a full root filesystem need not prevent delivery.
+
+The first successful report per boot includes the boot cause, including
+when the timer first starts on an already running host. Only a watchdog
+[boot status flag](https://docs.kernel.org/watchdog/watchdog-api.html)
+confirms a hardware reset. A watchdog daemon shutdown decision in the
+previous boot's journal establishes intent only. When neither source can
+identify the cause, the boot notice explicitly leaves it unknown. The
+[Pi power controller reset record](https://github.com/raspberrypi/documentation/blob/master/documentation/asciidoc/computers/raspberry-pi/power-supplies.adoc)
+is supporting evidence when present. Its interpretation depends on the board.
+
 ## Known caveats
 
 

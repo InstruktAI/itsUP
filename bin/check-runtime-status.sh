@@ -204,7 +204,7 @@ check_systemd() {
   fi
 
   local unit
-  for unit in itsup-bringup.service itsup-api.service itsup-monitor.service itsup-apply.timer itsup-backup.timer pi-healthcheck.timer; do
+  for unit in itsup-bringup.service itsup-api.service itsup-monitor.service itsup-apply.timer itsup-backup.timer pi-healthcheck.timer itsup-host-alerts.timer; do
     if systemctl is-active --quiet "${unit}"; then
       ok "${unit} is active"
     else
@@ -212,7 +212,7 @@ check_systemd() {
     fi
   done
 
-  for unit in itsup-bringup.service itsup-apply.timer itsup-backup.timer pi-healthcheck.timer; do
+  for unit in itsup-bringup.service itsup-apply.timer itsup-backup.timer pi-healthcheck.timer itsup-host-alerts.timer; do
     if systemctl is-enabled --quiet "${unit}"; then
       ok "${unit} is enabled"
     else

@@ -60,6 +60,8 @@ SYSTEMD_UNITS=(
   "itsup-backup.timer"
   "pi-healthcheck.service"
   "pi-healthcheck.timer"
+  "itsup-host-alerts.service"
+  "itsup-host-alerts.timer"
   "itsup-api.service"
   "itsup-monitor.service"
   "itsup-alert@.service"
@@ -523,6 +525,7 @@ install_systemd_units() {
   echo "Reloading systemd..."
   sudo systemctl daemon-reload
 
+  sudo systemctl enable --now itsup-host-alerts.timer
   sudo systemctl enable itsup-bringup.service
   if [ "${bringup_changed}" = "true" ] || [ "${BRINGUP_ACTIVE}" = "false" ]; then
     sudo systemctl restart itsup-bringup.service
@@ -545,6 +548,7 @@ install_systemd_units() {
   echo "✓ itsup-apply.timer enabled (03:00 nightly apply)"
   echo "✓ itsup-backup.timer enabled (05:00 nightly backup)"
   echo "✓ pi-healthcheck.timer enabled (every 5 minutes)"
+  echo "✓ itsup-host-alerts.timer enabled"
 }
 
 install_logrotate() {

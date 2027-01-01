@@ -1,0 +1,11 @@
+[Unit]
+Description=Sample host resources independently of stack recovery
+OnFailure=itsup-alert@%n.service
+
+[Timer]
+OnBootSec=30s
+OnUnitInactiveSec=30s
+AccuracySec=2s
+
+[Install]
+WantedBy=timers.target
