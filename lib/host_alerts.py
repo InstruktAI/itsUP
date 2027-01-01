@@ -9,9 +9,9 @@ from datetime import datetime, timezone
 from enum import StrEnum
 from pathlib import Path
 
-from instrukt_ai_logging import configure_logging, get_logger
+from instrukt_ai_logging import get_logger
 
-from lib.alerting import AlertStatus, send_host_alert
+from lib.alerting import AlertOutcome, AlertStatus, send_host_alert
 
 logger = get_logger("itsup.host_alerts")
 
@@ -82,8 +82,8 @@ def _read_sample() -> Sample:
 
 
 def _previous_watchdog_shutdown() -> bool:
-    # The system journal has no standard-library reader. Ask for the decision
-    # only, never forwarding arbitrary journal content into the alert.
+    # The system journal has no standard-library reader. Search its shutdown
+    # tail locally because journalctl --grep also exits 1 on a clean miss.
     try:
         result = subprocess.run(
             [
@@ -93,8 +93,7 @@ def _previous_watchdog_shutdown() -> bool:
                 "--no-pager",
                 "--quiet",
                 "--output=cat",
-                "--lines=1",
-                "--grep=shutting down the system because of error",
+                "--lines=64",
             ],
             capture_output=True,
             timeout=3,
@@ -106,7 +105,7 @@ def _previous_watchdog_shutdown() -> bool:
     if result.returncode != 0:
         logger.warning("Previous watchdog decision unavailable: journalctl exited %d", result.returncode)
         return False
-    return bool(result.stdout.strip())
+    return b"shutting down the system because of error" in result.stdout
 
 
 def _boot_notice() -> str:
@@ -190,28 +189,21 @@ def _advance(sample: Sample, state: State) -> dict[Notice, str]:
     return messages
 
 
-def main() -> None:
+def check_host(runtime_directory: Path) -> AlertOutcome | None:
     """systemd serializes timer invocations and clears RuntimeDirectory at boot."""
-    configure_logging("itsup", source="host-alerts")
-    path = Path(os.environ["RUNTIME_DIRECTORY"]) / "state.json"
+    path = runtime_directory / "state.json"
     try:
         state = State(**json.loads(path.read_text(encoding="utf-8")))
     except FileNotFoundError:
         state = State()
     sample = _read_sample()
     messages = _advance(sample, state)
+    outcome = None
     if messages:
         outcome = send_host_alert(list(messages.values()))
         if outcome.status == AlertStatus.SENT:
             state.sent.extend(messages)
-            logger.info(outcome.detail)
-        else:
-            logger.warning(outcome.detail)
-        print(outcome.detail, flush=True)
     temporary = path.with_suffix(".tmp")
     temporary.write_text(json.dumps(asdict(state)), encoding="utf-8")
     temporary.replace(path)
-
-
-if __name__ == "__main__":
-    main()
+    return outcome

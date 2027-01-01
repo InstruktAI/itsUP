@@ -13,4 +13,4 @@ Environment=ITSUP_ROOT={{ROOT}}
 RuntimeDirectory=itsup-host-alerts
 RuntimeDirectoryPreserve=yes
 TimeoutStartSec=60s
-ExecStart={{ROOT}}/.venv/bin/python -m lib.host_alerts
+ExecStart={{ROOT}}/.venv/bin/python -m bin.host_alerts
