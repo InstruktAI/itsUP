@@ -24,7 +24,7 @@ else has a recorded reason and an owner.
   works on it.
 - You can merge pull requests on that repository.
 - You can read the container host. For the updates that need it, you can also
-  start its backup unit (step 5) and restore data on it (step 8).
+  stop services on it (step 5) and restore data on it (step 8).
 - A nightly round runs as a recurring task whose approved plan names this
   procedure. It starts after the nightly backup has finished. A round carries
   its decisions through GitHub and the task's record, and edits no tracked file.
@@ -87,11 +87,22 @@ about the update. Direction comes from your assignment
 5. **Secure the way back.** For a service without data, the previous reference
    is the way back. For a service with data, confirm that the last backup
    succeeded and covers the project, and know the steps that restore it from the
-   backup and restore procedure of the itsUP repository. Before a migration that
-   the old version cannot read, start `itsup-backup.service` on the host again so
-   that nothing written since is lost, and confirm its result. Where the new image can start without production data, start it once
-   in a throwaway container away from the host: an image that cannot start
-   interrupts the service it replaces.
+   backup and restore procedure of the itsUP repository. Where the new image can
+   start without production data, start it once in a throwaway container away
+   from the host: an image that cannot start interrupts the service it replaces.
+
+   A migration that the old version cannot read follows directly on the regular
+   nightly backup, which is then the way back. Make no extra one. In a round that
+   finds such an update, prepare it and carry it out around the next nightly
+   backup:
+   - After the nightly apply, confirm that no push or deployment is under way for
+     the `projects/` and `secrets/` repositories or itsUP. Any apply starts
+     stopped services again.
+   - Shortly before the backup, stop the services that write
+     (`itsup svc <project> stop <service>...` on the host) and leave the database
+     running, because its dump needs it.
+   - When the backup has succeeded and holds the project's data, continue with
+     step 6. When it failed, start the services again and merge nothing.
 
 6. **Merge one pull request and delete its branch**
    (`gh pr merge <number> --merge --delete-branch`). When that branch stays and
