@@ -728,14 +728,14 @@ wheels = [
 
 [[package]]
 name = "jinja2-cli"
-version = "1.0.1"
+version = "1.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "jinja2" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/91/b3/19afd8cfe9b6664fcc200befbc71a393cbbe343bb76a6acbeff1709d0c83/jinja2_cli-1.0.1.tar.gz", hash = "sha256:cca3e59494558640af52add7b8636cfa82eba72871a21cbbdc0a6f2000a4e5b7", size = 10129, upload-time = "2026-04-05T19:59:24.237Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/e5/6e/6868b6b41c3d4255e5a782d83757690c9a8707379897270a67ab55ad960a/jinja2_cli-1.1.0.tar.gz", hash = "sha256:07f59525f530f89e1e9c0f6578f6546089837630ccc3fcb0337d9d0ca22e0a48", size = 11474, upload-time = "2026-12-29T22:09:07.599Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/3b/2f/851e062aae3d2cd4d726813f336d55760e193dc28e80b2268f9b952df8bb/jinja2_cli-1.0.1-py3-none-any.whl", hash = "sha256:b9ee0875adb8c78490ceb04486ec3a6af1d0ba83ac7e5a7af7f645eb6aa7d655", size = 11049, upload-time = "2026-04-05T19:59:23.112Z" },
+    { url = "https://files.pythonhosted.org/packages/22/04/74e4f7afc9c3958680e366638662d505c090bbb6bf14b472de190cd2cd77/jinja2_cli-1.1.0-py3-none-any.whl", hash = "sha256:1fe2d9a3aafd895ce93f9cbdb325a2b173c3204b818cddbcde434e50337496cd", size = 11972, upload-time = "2026-12-29T22:09:06.854Z" },
 ]
 
 [[package]]
